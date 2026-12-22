@@ -12,7 +12,7 @@ import java.io.File
  * no writer of its own because two clocks and two formats in one session are
  * exactly what makes a log hard to read.
  *
- * The file lives in the shared tree (`/sdcard/armbat/logs/current.log`) so it
+ * The file lives in the shared tree (`/sdcard/armbat/logs-test/current.log`) so it
  * can be pulled with adb or a file manager without root, and falls back to the
  * private directory while all-files access is missing. Records older than the
  * rotation window are dropped by the native side.
@@ -108,8 +108,8 @@ object ArmbatLog {
      */
     private fun directory(context: Context): File {
         val candidates = listOfNotNull(
-            runCatching { File(GuestStorage.root(), "logs") }.getOrNull(),
-            File(context.filesDir, "logs"),
+            runCatching { File(GuestStorage.root(), "logs-test") }.getOrNull(),
+            File(context.filesDir, "logs-test"),
         )
         for (candidate in candidates) {
             val usable = runCatching {

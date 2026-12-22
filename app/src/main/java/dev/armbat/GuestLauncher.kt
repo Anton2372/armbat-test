@@ -3374,6 +3374,16 @@ class GuestLauncher(private val host: Activity) {
         }
     }
 
+    /** The host window gained or lost the focus while it stayed resumed. */
+    fun onHostFocus(hasFocus: Boolean) {
+        val hosted = hosted ?: return
+        if (!hosted.resumed) {
+            return
+        }
+        runCatching { windowFocus(hosted, hasFocus) }
+            .onFailure { ArmbatLog.w(TAG, "window focus: ${hosted.info.name}: $it") }
+    }
+
     /** Whether an archive is loaded and holding this process's window. */
     fun isRunning(): Boolean = session != null
 

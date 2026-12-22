@@ -82,7 +82,7 @@ object Updates {
      * from either would only end in a signature error, so it is not made.
      */
     val enabled: Boolean
-        get() = BuildConfig.APPLICATION_ID == "dev.armbat" && !BuildConfig.FDROID_BUILD
+        get() = false // this fork never checks for updates
 
     data class Update(
         /** The version to show: a release's tag, or a nightly's commit. */

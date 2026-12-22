@@ -315,6 +315,9 @@ class GuestActivity : ComponentActivity() {
         if (hasFocus) {
             hideSystemBars()
         }
+        // The shade and the screenshot toolbar take only the focus, without
+        // a pause, so the archive has to hear of it from here.
+        guest.onHostFocus(hasFocus)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
