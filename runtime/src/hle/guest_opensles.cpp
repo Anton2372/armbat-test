@@ -71,6 +71,7 @@ constexpr const char* kKeyEngine = "engine";
 constexpr const char* kKeyPlay = "play";
 constexpr const char* kKeyRecord = "record";
 constexpr const char* kKeyVolume = "volume";
+constexpr const char* kKeySeek = "seek";
 constexpr const char* kKeyBufferQueue = "bufferqueue";
 constexpr const char* kKeyAndroidBufferQueue = "androidbufferqueue";
 constexpr const char* kKeyConfiguration = "configuration";
@@ -93,6 +94,7 @@ const InterfaceInfo kInterfaces[] = {
     {"SL_IID_PLAY", SL_IID_PLAY, kKeyPlay},
     {"SL_IID_RECORD", SL_IID_RECORD, kKeyRecord},
     {"SL_IID_VOLUME", SL_IID_VOLUME, kKeyVolume},
+    {"SL_IID_SEEK", SL_IID_SEEK, kKeySeek},
     {"SL_IID_BUFFERQUEUE", SL_IID_BUFFERQUEUE, kKeyBufferQueue},
     {"SL_IID_ANDROIDSIMPLEBUFFERQUEUE", SL_IID_ANDROIDSIMPLEBUFFERQUEUE,
      kKeyAndroidBufferQueue},
@@ -181,6 +183,11 @@ const Slot kRecordSlots[] = {
     {11, "sl.record.GetPositionUpdatePeriod"},
 };
 
+const Slot kSeekSlots[] = {
+    {0, "sl.seek.SetPosition"},
+    {1, "sl.seek.SetLoop"},
+};
+
 const Slot kVolumeSlots[] = {
     {0, "sl.volume.SetVolumeLevel"},
     {1, "sl.volume.GetVolumeLevel"},
@@ -221,6 +228,7 @@ const SlotTable kSlotTables[] = {
     {kKeyPlay, kPlaySlots, Count(kPlaySlots)},
     {kKeyRecord, kRecordSlots, Count(kRecordSlots)},
     {kKeyVolume, kVolumeSlots, Count(kVolumeSlots)},
+    {kKeySeek, kSeekSlots, Count(kSeekSlots)},
     {kKeyBufferQueue, kQueueSlots, Count(kQueueSlots)},
     {kKeyAndroidBufferQueue, kQueueSlots, Count(kQueueSlots)},
     {kKeyConfiguration, kConfigurationSlots, Count(kConfigurationSlots)},
@@ -943,6 +951,11 @@ struct TranslatedData {
     SLDataLocator_Address address{};
     SLDataLocator_IODevice device{};
     SLDataLocator_OutputMix mix{};
+    SLDataLocator_AndroidFD fd{};
+    SLDataLocator_URI uri{};
+    SLDataFormat_MIME mime{};
+    std::string uri_text;
+    std::string mime_text;
     SLDataFormat_PCM pcm{};
     SLAndroidDataFormat_PCM_EX pcm_ex{};
 };
@@ -957,6 +970,24 @@ bool TranslateFormat(HleCall& call, std::uint32_t guest, TranslatedData* data, v
             return false;
         }
         *out = &data->pcm;
+        return true;
+    }
+    if (type == SL_DATAFORMAT_MIME) {
+        // { formatType, mimeType*, containerType } with 32-bit guest pointers.
+        std::uint32_t words[3] = {};
+        if (!call.CopyIn(guest, words, sizeof(words))) {
+            return false;
+        }
+        data->mime.formatType = type;
+        data->mime.mimeType = nullptr;
+        if (words[1] != 0) {
+            if (!call.ReadCString(words[1], data->mime_text, 256)) {
+                return false;
+            }
+            data->mime.mimeType = reinterpret_cast<SLchar*>(data->mime_text.data());
+        }
+        data->mime.containerType = words[2];
+        *out = &data->mime;
         return true;
     }
     if (type == SL_ANDROID_DATAFORMAT_PCM_EX) {
@@ -1062,6 +1093,33 @@ bool TranslateData(HleCall& call, std::uint32_t guest, bool is_sink, TranslatedD
             data->mix.locatorType = type;
             data->mix.outputMix = mix->host;
             *locator = &data->mix;
+            break;
+        }
+        case SL_DATALOCATOR_ANDROIDFD: {
+            // ARM EABI: fd at +4, the 64-bit offset and length at +8 and +16.
+            // The guest's descriptor is this process's descriptor.
+            std::int32_t fd = -1;
+            std::int64_t range[2] = {};
+            if (is_sink || !call.CopyIn(locator_address + 4, &fd, sizeof(fd)) ||
+                !call.CopyIn(locator_address + 8, range, sizeof(range))) {
+                return false;
+            }
+            data->fd.locatorType = type;
+            data->fd.fd = fd;
+            data->fd.offset = range[0];
+            data->fd.length = range[1];
+            *locator = &data->fd;
+            break;
+        }
+        case SL_DATALOCATOR_URI: {
+            std::uint32_t text = 0;
+            if (is_sink || !call.CopyIn(locator_address + 4, &text, sizeof(text)) ||
+                !call.ReadCString(text, data->uri_text, 1024)) {
+                return false;
+            }
+            data->uri.locatorType = type;
+            data->uri.URI = reinterpret_cast<SLchar*>(data->uri_text.data());
+            *locator = &data->uri;
             break;
         }
         default:
@@ -1317,6 +1375,25 @@ bool SetCallback(std::uint32_t self, std::uint32_t callback, std::uint32_t conte
     block->second->callback = callback;
     block->second->context = context;
     return true;
+}
+
+void SeekSetPosition(HleCall& call) {
+    const SLSeekItf seek = InterfaceOf<SLSeekItf>(call.Arg(0), kKeySeek);
+    if (seek == nullptr) {
+        call.Return(SL_RESULT_PARAMETER_INVALID);
+        return;
+    }
+    call.Return((*seek)->SetPosition(seek, call.Arg(1), call.Arg(2)));
+}
+
+void SeekSetLoop(HleCall& call) {
+    const SLSeekItf seek = InterfaceOf<SLSeekItf>(call.Arg(0), kKeySeek);
+    if (seek == nullptr) {
+        call.Return(SL_RESULT_PARAMETER_INVALID);
+        return;
+    }
+    call.Return((*seek)->SetLoop(seek, call.Arg(1) != 0 ? SL_BOOLEAN_TRUE : SL_BOOLEAN_FALSE,
+                                 call.Arg(2), call.Arg(3)));
 }
 
 void PlaySetPlayState(HleCall& call) {
@@ -2061,6 +2138,8 @@ void RegisterOpenslesFunctions(HleRegistry& registry) {
     registry.Add("sl.engine.QuerySupportedExtension", EngineQuerySupportedExtension);
     registry.Add("sl.engine.IsExtensionSupported", EngineIsExtensionSupported);
 
+    registry.Add("sl.seek.SetPosition", SeekSetPosition);
+    registry.Add("sl.seek.SetLoop", SeekSetLoop);
     registry.Add("sl.play.SetPlayState", PlaySetPlayState);
     registry.Add("sl.play.GetPlayState", PlayGetPlayState);
     registry.Add("sl.play.GetDuration", PlayGetDuration);
