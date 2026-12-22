@@ -256,6 +256,7 @@ class GuestActivity : ComponentActivity() {
             }
         }
         launching = true
+        File(filesDir, RUNNING_MARKER).writeText(path)
         ArmbatLog.i(TAG, "standalone launch: $path")
         guest.launch(path) { error ->
             launching = false
@@ -273,6 +274,7 @@ class GuestActivity : ComponentActivity() {
      * always reaches the user, whatever the session left behind.
      */
     private fun showError(message: String) {
+        File(filesDir, RUNNING_MARKER).delete()
         ArmbatLog.e(TAG, "standalone launch failed: $message")
         val inset = (24 * resources.displayMetrics.density).toInt()
         val view = TextView(this).apply {
@@ -332,6 +334,7 @@ class GuestActivity : ComponentActivity() {
 
     override fun onDestroy() {
         ArmbatLog.i(TAG, "host destroy")
+        File(filesDir, RUNNING_MARKER).delete()
         guest.destroy()
         super.onDestroy()
     }
@@ -401,6 +404,7 @@ class GuestActivity : ComponentActivity() {
         private const val EXTRA_ARCHIVE = "archive"
         private const val EXTRA_LABEL = "label"
         private const val EXTRA_ICON = "icon"
+        private const val RUNNING_MARKER = "running-guest"
 
         /**
          * Opens the archive in an activity of its own.
@@ -419,7 +423,10 @@ class GuestActivity : ComponentActivity() {
             // into the dead world, leaving only the splash screen. Every
             // standalone launch starts from a fresh process.
             val previous = previousGuestPid(context)
-            if (previous != null) {
+            // The same archive still running is resumed, not restarted.
+            val marker = File(context.filesDir, RUNNING_MARKER)
+            val resume = previous != null && marker.isFile && marker.readText() == apkPath
+            if (previous != null && !resume) {
                 ArmbatLog.i(TAG, "reaping stale guest process pid=$previous")
                 android.os.Process.killProcess(previous)
             }
@@ -427,7 +434,10 @@ class GuestActivity : ComponentActivity() {
                 .putExtra(EXTRA_ARCHIVE, apkPath)
                 .putExtra(EXTRA_LABEL, label)
                 .putExtra(EXTRA_ICON, iconPath)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (!resume) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            }
             context.startActivity(intent)
         }
 
