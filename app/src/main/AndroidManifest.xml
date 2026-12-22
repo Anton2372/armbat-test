@@ -191,7 +191,7 @@
             android:launchMode="singleTask"
             android:taskAffinity="${applicationId}.guest"
             android:process=":guest"
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="mcc|mnc|locale|layoutDirection|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density|fontScale|fontWeightAdjustment|colorMode|grammaticalGender"
             android:theme="@style/Theme.Armbat.Guest" />
 
         <!--
