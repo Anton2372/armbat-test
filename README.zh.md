@@ -1,3 +1,5 @@
+[English](README.md) · 中文
+
 # Armbat（个人测试分支）
 
 > **注意：** 本仓库是原项目 `dima-xd/armbat` 的非官方个人测试分支，仅用于私人实验和测试。如需获取官方发布版本、完整文档或技术支持，请前往原仓库（`https://github.com/dima-xd/armbat`）。
