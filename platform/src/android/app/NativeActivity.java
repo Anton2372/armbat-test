@@ -96,7 +96,7 @@ public class NativeActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        send(6);
+        send(hasFocus ? 6 : 7);
     }
 
     /**

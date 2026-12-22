@@ -613,6 +613,11 @@ void HostLifecycle(jint event) {
                 callbacks->onWindowFocusChanged(activity, 1);
             }
             break;
+        case 7:
+            if (callbacks->onWindowFocusChanged != nullptr) {
+                callbacks->onWindowFocusChanged(activity, 0);
+            }
+            break;
         default:
             break;
     }
@@ -1128,9 +1133,10 @@ Java_dev_armbat_GuestNatives_lifecycle(JNIEnv* env, jobject /*self*/, jint event
     if (g_container == nullptr || !g_container->Started()) {
         return;
     }
-    if (event == 6) {
-        // onWindowFocusChanged takes a boolean.
-        LogLines(g_container->NotifyNative(6, 1, true));
+    if (event == 6 || event == 7) {
+        // onWindowFocusChanged takes a boolean: 6 is a gain, 7 a loss, and both
+        // go to the same callback.
+        LogLines(g_container->NotifyNative(6, event == 6 ? 1 : 0, true));
     } else if (event >= 0 && event <= 5) {
         LogLines(g_container->NotifyNative(event, 0, false));
     } else {
