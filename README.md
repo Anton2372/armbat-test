@@ -1,3 +1,5 @@
+English · [中文](README.zh.md)
+
 # Armbat (Personal Test Fork)
 
 > **Notice:** This is an unofficial personal fork of `dima-xd/armbat` used solely for private testing and experiments. For official releases, documentation, and support, please visit the upstream repository (`https://github.com/dima-xd/armbat`).
