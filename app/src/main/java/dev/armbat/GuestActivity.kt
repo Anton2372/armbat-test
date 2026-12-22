@@ -304,6 +304,11 @@ class GuestActivity : ComponentActivity() {
         super.onPause()
     }
 
+    override fun onStop() {
+        ArmbatLog.i(TAG, "host stop")
+        super.onStop()
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         ArmbatLog.i(TAG, "host focus: $hasFocus")
         super.onWindowFocusChanged(hasFocus)
@@ -333,7 +338,11 @@ class GuestActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        ArmbatLog.i(TAG, "host destroy")
+        ArmbatLog.i(
+            TAG,
+            "host destroy finishing=$isFinishing changingConfig=$isChangingConfigurations " +
+                "changes=0x${Integer.toHexString(changingConfigurations)}",
+        )
         File(filesDir, RUNNING_MARKER).delete()
         guest.destroy()
         super.onDestroy()
@@ -434,7 +443,7 @@ class GuestActivity : ComponentActivity() {
                 .putExtra(EXTRA_ARCHIVE, apkPath)
                 .putExtra(EXTRA_LABEL, label)
                 .putExtra(EXTRA_ICON, iconPath)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (!resume) {
                 intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
             }

@@ -1,5 +1,6 @@
 package dev.armbat
 
+import android.app.ActivityManager
 import android.app.Application
 
 /**
@@ -24,6 +25,7 @@ class ArmbatApp : Application() {
         GuestDexRuntime.initialize(this)
         installCrashHandler()
         installExitRecorder()
+        logPreviousExits()
         GuestPendingIntents.host = this
     }
 
@@ -83,6 +85,26 @@ class ArmbatApp : Application() {
             }
             ArmbatLog.flush()
         }, "armbat-exit"))
+    }
+
+    /**
+     * Records why the system says the earlier processes ended.
+     *
+     * A process killed by a signal or by the system writes nothing itself.
+     */
+    private fun logPreviousExits() {
+        runCatching {
+            val manager = getSystemService(ActivityManager::class.java) ?: return
+            for (exit in manager.getHistoricalProcessExitReasons(null, 0, 5)) {
+                ArmbatLog.i(
+                    "Armbat",
+                    "previous exit: pid=${exit.pid} process=${exit.processName} " +
+                        "time=${java.util.Date(exit.timestamp)} reason=${exit.reason} " +
+                        "status=${exit.status} importance=${exit.importance} " +
+                        "description=${exit.description}",
+                )
+            }
+        }
     }
 
     private fun installCrashHandler() {
