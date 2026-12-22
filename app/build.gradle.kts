@@ -30,7 +30,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "dev.armbat"
+        applicationId = "dev.armbat.test"
         minSdk = 31
         targetSdk = 36
         versionCode = 9
