@@ -9,6 +9,8 @@ English · [中文](README.zh.md) · [Website](https://armbat.arcueid.space) · 
 
 # Armbat
 
+This is an unofficial fork of the original dima-xd/armbat project. The repository is used for personal experiments and testing. For official releases and support, please visit the main repository.
+
 Armbat runs 32-bit ARM Android games on phones that no longer support them.
 Import an APK, tap it, play. No root, no repackaging, no second Android inside.
 
