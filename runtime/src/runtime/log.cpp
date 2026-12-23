@@ -38,7 +38,7 @@ constexpr int kFilesToKeep = 4;
 // The queue is fixed: a game that floods the log can slow the disk down, but it
 // cannot make the logger allocate or block, and the drop counter says when a
 // reader lost records.
-constexpr std::uint32_t kQueueSize = 1024;
+constexpr std::uint32_t kQueueSize = 8192;
 constexpr std::size_t kRecordText = 896;
 constexpr std::size_t kWriteBuffer = 48 * 1024;
 constexpr int kWriteTimeoutMs = 2000;
