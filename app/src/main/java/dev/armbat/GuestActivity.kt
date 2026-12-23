@@ -340,6 +340,12 @@ class GuestActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    /** Records who closes the guest's window. */
+    override fun finish() {
+        ArmbatLog.i(TAG, "host finish called:\n" + android.util.Log.getStackTraceString(Throwable()))
+        super.finish()
+    }
+
     override fun onDestroy() {
         ArmbatLog.i(
             TAG,
