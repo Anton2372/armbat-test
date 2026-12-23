@@ -122,6 +122,13 @@ internal object GuestNatives {
      */
     private external fun loadFromPath(path: String): String?
 
+    /**
+     * The file native code gets for [path]: `/data/data/<package>/lib` leads
+     * to the archive's libraries.
+     */
+    @JvmStatic
+    external fun hostPath(path: String): String
+
     /** A copy of this process's memory at [address], or null when it is not mapped. */
     external fun readMemory(address: Long, size: Int): ByteArray?
 
@@ -435,6 +442,13 @@ internal object GuestNatives {
      * kernel reads the choice when it is built.
      */
     external fun network(enabled: Boolean)
+
+    /**
+     * Whether the archive's textures are S3TC. The container then decodes them
+     * and offers the extension, whatever the phone's GPU supports. Call before
+     * the guest starts.
+     */
+    external fun s3tcTextures(declared: Boolean)
 
     /**
      * How the finished frame reaches the panel: zero leaves it exactly as the

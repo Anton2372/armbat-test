@@ -407,7 +407,10 @@ class MainActivity : ComponentActivity() {
         val scope = rememberCoroutineScope()
         var themeId by remember { mutableStateOf(UiCustomization.themeId(context)) }
         var wallpaperChoice by remember { mutableStateOf(UiCustomization.wallpaper(context)) }
+        var touchSound by remember { mutableStateOf(TouchSound.mode(context)) }
         var apps by remember { mutableStateOf<List<ApkInfo>>(emptyList()) }
+        // False until the folder was read once: only then is an empty list empty.
+        var listed by remember { mutableStateOf(false) }
         var screen by remember { mutableStateOf<Screen>(Screen.Home) }
         var query by remember { mutableStateOf("") }
         var busy by remember { mutableStateOf(false) }
@@ -453,6 +456,7 @@ class MainActivity : ComponentActivity() {
 
         suspend fun refresh() {
             apps = withContext(Dispatchers.IO) { library.read() }
+            listed = true
             ArmbatLog.i("Armbat", "library: ${apps.size} apk")
             library.warm(apps)
         }
@@ -927,6 +931,23 @@ class MainActivity : ComponentActivity() {
             scope.launch { importArchive(uri) }
         }
 
+        val soundPicker = rememberLauncherForActivityResult(
+            ActivityResultContracts.OpenDocument(),
+        ) { uri ->
+            if (uri == null) return@rememberLauncherForActivityResult
+            scope.launch {
+                if (TouchSound.setCustom(context, uri)) {
+                    touchSound = TouchSound.Mode.CUSTOM
+                } else {
+                    notice = Notice(
+                        context.getString(R.string.touch_sound),
+                        context.getString(R.string.touch_sound_unusable),
+                    )
+                }
+            }
+        }
+        LaunchedEffect(Unit) { TouchSound.load(context) }
+
         // An archive opened from a file manager arrives as a VIEW intent with a
         // read grant for its content URI; the activity hands it over once and
         // clears it so a recreation does not import the same file again. An APK
@@ -983,6 +1004,7 @@ class MainActivity : ComponentActivity() {
                     when (val current = screen) {
                         Screen.Home -> HomeScreen(
                             apps = visible,
+                            loading = storageReady && !listed,
                             filtering = filtering,
                             query = query,
                             onQueryChange = { query = it },
@@ -1037,6 +1059,15 @@ class MainActivity : ComponentActivity() {
                             ),
                             onTheme = { screen = Screen.Themes },
                             onWallpaper = { screen = Screen.Wallpapers },
+                            touchSound = touchSound,
+                            onTouchSound = { picked ->
+                                if (picked == TouchSound.Mode.CUSTOM) {
+                                    soundPicker.launch(arrayOf("audio/*"))
+                                } else {
+                                    touchSound = picked
+                                    scope.launch { TouchSound.setMode(context, picked) }
+                                }
+                            },
                             onLocale = { tag ->
                                 localeTag = tag
                                 AppLocale.set(this@MainActivity, tag)

@@ -18,6 +18,8 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.content.res.Resources
+import android.database.DatabaseErrorHandler
+import android.database.sqlite.SQLiteDatabase
 import android.graphics.Rect
 import android.graphics.Region
 import android.hardware.display.DisplayManager
@@ -394,6 +396,7 @@ class GuestLauncher(private val host: Activity) {
                 guestApkPath,
                 guestResources,
                 guestLibraryDir,
+                { dataDir.path },
                 baseContext.packageName,
                 GuestServicesFramework.shown(baseContext, guestPackage),
             )
@@ -578,6 +581,7 @@ class GuestLauncher(private val host: Activity) {
                 baseContext.applicationInfo,
                 guestApkPath,
                 guestPackageManager.presentedLibraryDir(),
+                dataDir.path,
                 true,
             )
         }
@@ -698,14 +702,81 @@ class GuestLauncher(private val host: Activity) {
          * this uid. The shared guest tree belongs to the media provider, so
          * the unpack would be refused. For that call the directory answers
          * private storage: the unpacked code lands where the platform takes
-         * it, and the guest's own data keeps living in the shared tree.
+         * it, and the guest's own data keeps living in the shared tree. So
+         * does the data directory, which a protector uses the same way.
          */
         @Volatile
         var unpacking = false
+            set(value) {
+                field = value
+                guestApplicationInfo.dataDir = dataDir.path
+                guestApplicationInfo.deviceProtectedDataDir = dataDir.path
+            }
+
+        /**
+         * What the archive has outside the shared tree: the code it unpacks,
+         * which the platform only takes from a directory this uid owns, and the
+         * files whose names the shared tree rejects.
+         */
+        private val privateDirectory: File by lazy {
+            File(baseContext.filesDir, "guest/$guestPackage").apply { mkdirs() }
+        }
+
+        /**
+         * The guest's own folder on the shared storage, one for each archive:
+         * its files, cache and databases are in it, as on a device, and native
+         * code finds the same ones under /data/data/<package>.
+         */
+        override fun getDataDir(): File = if (unpacking) {
+            privateDirectory
+        } else {
+            guestDirectory(GuestStorage.dataDir(guestPackage), privateDirectory)
+        }
+
+        /** [name] in the data directory, also while [unpacking]. */
+        private fun dataDirectory(name: String): File = guestDirectory(
+            File(GuestStorage.dataDir(guestPackage), name),
+            File(privateDirectory, name),
+        )
+
+        /**
+         * Both kinds of storage are the archive's one data directory: a guest
+         * never runs before the phone is unlocked. So there is nothing to move
+         * between them, either. This context is the credential-protected one, as
+         * an application's own context is.
+         *
+         * The two credential methods are hidden in the SDK, hence no `override`;
+         * the platform calls them by their signature.
+         */
+        private inner class DeviceProtectedContext : ContextWrapper(this@GuestContext) {
+            override fun isDeviceProtectedStorage(): Boolean = true
+
+            @Suppress("unused")
+            fun isCredentialProtectedStorage(): Boolean = false
+        }
+
+        override fun createDeviceProtectedStorageContext(): Context = DeviceProtectedContext()
+
+        @Suppress("unused")
+        fun createCredentialProtectedStorageContext(): Context = this
+
+        override fun isDeviceProtectedStorage(): Boolean = false
+
+        @Suppress("unused")
+        fun isCredentialProtectedStorage(): Boolean = true
+
+        override fun moveSharedPreferencesFrom(source: Context, name: String): Boolean = true
+
+        override fun moveDatabaseFrom(source: Context, name: String): Boolean = true
+
+        override fun getCodeCacheDir(): File =
+            File(privateDirectory, "code_cache").apply { mkdirs() }
+
+        override fun getNoBackupFilesDir(): File = dataDirectory("no_backup")
 
         /** The private tree attachBaseContext unpacks into; see [unpacking]. */
         val unpackDirectory: File by lazy {
-            File(baseContext.filesDir, "guest/$guestPackage/files").apply { mkdirs() }
+            File(privateDirectory, "files").apply { mkdirs() }
         }
 
         /**
@@ -718,16 +789,10 @@ class GuestLauncher(private val host: Activity) {
         override fun getFilesDir(): File = if (unpacking) {
             unpackDirectory
         } else {
-            guestDirectory(
-                File(GuestStorage.dataDir(guestPackage), "files"),
-                baseContext.filesDir,
-            )
+            dataDirectory("files")
         }
 
-        override fun getCacheDir(): File = guestDirectory(
-            File(GuestStorage.dataDir(guestPackage), "cache"),
-            baseContext.cacheDir,
-        )
+        override fun getCacheDir(): File = dataDirectory("cache")
 
         /**
          * The external files directory is the `files` folder of the guest's own
@@ -826,7 +891,7 @@ class GuestLauncher(private val host: Activity) {
          * same path.
          */
         private val fallbackFilesDir: File by lazy {
-            File(baseContext.filesDir, "guest/$guestPackage/files").apply { mkdirs() }
+            File(privateDirectory, "files").apply { mkdirs() }
         }
 
         private fun needsPrivateFileFallback(name: String): Boolean {
@@ -867,10 +932,58 @@ class GuestLauncher(private val host: Activity) {
             require(!name.contains(File.separatorChar)) {
                 "File $name contains a path separator"
             }
-            val dir = File(GuestStorage.dataDir(guestPackage), "app_$name")
-            dir.mkdirs()
-            return dir
+            return dataDirectory("app_$name")
         }
+
+        /** As [fallbackFilesDir], for a database with such a name. */
+        private val fallbackDatabasesDir: File by lazy {
+            File(privateDirectory, "databases").apply { mkdirs() }
+        }
+
+        /**
+         * Databases belong to the archive too. In one folder for all, two games
+         * that carry different versions of Google Analytics open the same file,
+         * and the older one ends with "Can't downgrade database".
+         */
+        override fun getDatabasePath(name: String): File {
+            if (name.startsWith(File.separatorChar)) {
+                return super.getDatabasePath(name)
+            }
+            require(!name.contains(File.separatorChar)) {
+                "File $name contains a path separator"
+            }
+            if (needsPrivateFileFallback(name)) {
+                return File(fallbackDatabasesDir, name)
+            }
+            return File(dataDirectory("databases"), name)
+        }
+
+        override fun openOrCreateDatabase(
+            name: String,
+            mode: Int,
+            factory: SQLiteDatabase.CursorFactory?,
+        ): SQLiteDatabase = openOrCreateDatabase(name, mode, factory, null)
+
+        override fun openOrCreateDatabase(
+            name: String,
+            mode: Int,
+            factory: SQLiteDatabase.CursorFactory?,
+            errorHandler: DatabaseErrorHandler?,
+        ): SQLiteDatabase = super.openOrCreateDatabase(
+            getDatabasePath(name).path,
+            legacyMode(mode),
+            factory,
+            errorHandler,
+        )
+
+        override fun deleteDatabase(name: String): Boolean =
+            runCatching { super.deleteDatabase(getDatabasePath(name).path) }.getOrDefault(false)
+
+        override fun databaseList(): Array<String> =
+            ((dataDirectory("databases").list() ?: emptyArray()) +
+                (fallbackDatabasesDir.list() ?: emptyArray()))
+                .distinct()
+                .toTypedArray()
 
         /**
          * Preferences belong to the archive, as they do on a device.
@@ -1086,30 +1199,35 @@ class GuestLauncher(private val host: Activity) {
         override fun registerReceiver(
             receiver: BroadcastReceiver?,
             filter: IntentFilter?,
+            broadcastPermission: String?,
+            scheduler: Handler?,
+            flags: Int,
         ): Intent? {
-            if (Build.VERSION.SDK_INT < 33) {
-                return super.registerReceiver(receiver, filter)
-            }
-            return try {
-                super.registerReceiver(receiver, filter, RECEIVER_EXPORTED)
-            } catch (error: SecurityException) {
-                super.registerReceiver(receiver, filter, RECEIVER_NOT_EXPORTED)
-            }
+            // Without a receiver it only looks up a sticky broadcast, which needs no flag.
+            val complete = receiver == null || Build.VERSION.SDK_INT < 33 ||
+                (flags and (RECEIVER_EXPORTED or RECEIVER_NOT_EXPORTED)) != 0
+            return super.registerReceiver(
+                receiver, filter, broadcastPermission, scheduler,
+                if (complete) flags else flags or RECEIVER_EXPORTED,
+            )
         }
+
+        override fun registerReceiver(receiver: BroadcastReceiver?, filter: IntentFilter?): Intent? =
+            registerReceiver(receiver, filter, null, null, 0)
 
         override fun registerReceiver(
             receiver: BroadcastReceiver?,
             filter: IntentFilter?,
             flags: Int,
-        ): Intent? {
-            if (Build.VERSION.SDK_INT < 33) {
-                return super.registerReceiver(receiver, filter, flags)
-            }
-            if ((flags and (RECEIVER_EXPORTED or RECEIVER_NOT_EXPORTED)) != 0) {
-                return super.registerReceiver(receiver, filter, flags)
-            }
-            return super.registerReceiver(receiver, filter, flags or RECEIVER_EXPORTED)
-        }
+        ): Intent? = registerReceiver(receiver, filter, null, null, flags)
+
+        // Google's old push library registers its retry receiver with a permission.
+        override fun registerReceiver(
+            receiver: BroadcastReceiver?,
+            filter: IntentFilter?,
+            broadcastPermission: String?,
+            scheduler: Handler?,
+        ): Intent? = registerReceiver(receiver, filter, broadcastPermission, scheduler, 0)
 
         override fun getTheme(): Resources.Theme {
             var current = guestTheme
@@ -1599,6 +1717,9 @@ class GuestLauncher(private val host: Activity) {
      */
     private var sparseBoundsApplied = false
 
+    /** Whether windows focus their first view as for the archive's target. */
+    private var initialFocusApplied = false
+
     /**
      * The service this launcher started, and the binding that ties the service
      * to it.
@@ -1854,7 +1975,7 @@ class GuestLauncher(private val host: Activity) {
         val providers: Array<android.content.pm.ProviderInfo>?,
         val processName: String?,
         val targetSdk: Int,
-        val supportsXLarge: Boolean,
+        val builtForXLarge: Boolean,
         val apkPath: String,
         val screenOrientation: Int,
         val packageName: String,
@@ -1915,8 +2036,9 @@ class GuestLauncher(private val host: Activity) {
         if (dexFiles.isEmpty()) {
             throw IllegalStateException(host.getString(R.string.error_no_dex))
         }
-        val supportsXLarge = (activity.applicationInfo?.flags ?: 0) and
-            ApplicationInfo.FLAG_SUPPORTS_XLARGE_SCREENS != 0
+        val screens = activity.applicationInfo?.flags ?: 0
+        val builtForXLarge = screens and ApplicationInfo.FLAG_SUPPORTS_XLARGE_SCREENS != 0 &&
+            (targetSdk < Build.VERSION_CODES.GINGERBREAD || screens and SMALLER_SCREENS == 0)
         stage(LaunchStage.NATIVE)
         val native = nativeLibraries(apkPath)
         // The directory the archive's libraries really live in on this host:
@@ -1965,7 +2087,7 @@ class GuestLauncher(private val host: Activity) {
         val resolution = GuestScreen.resolution(host, archivePackage)
         val widescreen = GuestScreen.widescreen(host, archivePackage)
         val (virtualWidth, virtualHeight) =
-            virtualSize(resolution, targetSdk, landscape, supportsXLarge, widescreen)
+            virtualSize(resolution, targetSdk, landscape, builtForXLarge, widescreen)
         val densityDpi = virtualDensity(resolution, minOf(virtualWidth, virtualHeight))
         val refreshRate = guestRefreshRate(GuestScreen.refreshRate(host, archivePackage))
         val screen = ApkResources.Screen(virtualWidth, virtualHeight, densityDpi)
@@ -2001,7 +2123,7 @@ class GuestLauncher(private val host: Activity) {
             providers = archivePackageInfo?.providers,
             processName = guestProcess,
             targetSdk = targetSdk,
-            supportsXLarge = supportsXLarge,
+            builtForXLarge = builtForXLarge,
             apkPath = apkPath,
             screenOrientation = activity.screenOrientation,
             packageName = archivePackage,
@@ -2097,6 +2219,7 @@ class GuestLauncher(private val host: Activity) {
         // the container, so the choice has to be in place before the kernel is
         // built, not when the first request arrives.
         GuestNatives.network(GuestNetwork.bind(host, prepared.packageName))
+        GuestNatives.s3tcTextures(S3TC_EXTENSION in ApkManifest.glTextures(prepared.apkPath))
         // How the finished frame is treated on its way to the panel. The mode
         // is read here and nowhere else: the guest's context is created later,
         // and the native side takes it before that happens. The path is where
@@ -2117,6 +2240,15 @@ class GuestLauncher(private val host: Activity) {
             if (setSparseArrayBounds(checked)) {
                 sparseBoundsApplied = true
                 ArmbatLog.i(TAG, "guest sparse array bounds checked=$checked")
+            }
+            // Before Android 9 a new window focused its first focusable view,
+            // and still does for an application that targets less. The views
+            // read the target of the process, which is the container's. The
+            // keyboard dialog of old Unity games (target 14 in Punch Hero)
+            // relies on it: showSoftInput is ignored for a view without focus.
+            if (prepared.targetSdk < Build.VERSION_CODES.P && setInitialFocus(true)) {
+                initialFocusApplied = true
+                ArmbatLog.i(TAG, "guest windows focus their first view")
             }
         }
         // Guest code reads /proc/self/cmdline to learn which of its own
@@ -2176,6 +2308,7 @@ class GuestLauncher(private val host: Activity) {
             "guest screen ${virtualWidth}x$virtualHeight at ${prepared.densityDpi}dpi " +
                 "for targetSdk $targetSdk, ${prepared.resolution} ${prepared.refreshRate}Hz",
         )
+        ApkResources.setDefaultDensity(prepared.densityDpi)
         val context = GuestContext(
             host,
             prepared.resources,
@@ -3404,8 +3537,6 @@ class GuestLauncher(private val host: Activity) {
         }
     }
 
-    private val PAUSE_ON_FOCUS_LOSS = setOf("com.rebuilt.abgo", "com.rovio.angrybirdsgo")
-
     /** The guest was paused for a focus loss and not resumed yet. */
     private var focusPaused = false
 
@@ -3421,10 +3552,11 @@ class GuestLauncher(private val host: Activity) {
         }
         runCatching { windowFocus(hosted, hasFocus) }
             .onFailure { ArmbatLog.w(TAG, "window focus: ${hosted.info.name}: $it") }
-        // Angry Birds Go keeps racing after a focus loss and pauses only on
-        // onPause. It stays paused until the focus comes back: resuming at
+        // Some archives keep running after a focus loss and pause only on
+        // onPause; see FocusPause. It stays paused until the focus comes back: resuming at
         // once crashed its font renderer.
-        if (!hasFocus && session?.prepared?.packageName in PAUSE_ON_FOCUS_LOSS) {
+        val packageName = session?.prepared?.packageName
+        if (!hasFocus && packageName != null && FocusPause.isEnabled(host, packageName)) {
             pause()
             focusPaused = true
         }
@@ -3534,6 +3666,8 @@ class GuestLauncher(private val host: Activity) {
      */
     fun onConfigurationChanged(config: Configuration) {
         val session = session ?: return
+        // The platform has just put the phone's density back.
+        ApkResources.setDefaultDensity(session.prepared.densityDpi)
         // Before the shape check: a flip through 180 degrees leaves the window's
         // aspect alone while the panel the sensors report in has turned.
         pushRotation()
@@ -3559,7 +3693,7 @@ class GuestLauncher(private val host: Activity) {
             resolution,
             session.prepared.targetSdk,
             landscape,
-            session.prepared.supportsXLarge,
+            session.prepared.builtForXLarge,
             session.prepared.widescreen,
         )
         ArmbatLog.i(TAG, "guest screen rotated: ${width}x$height")
@@ -3628,6 +3762,7 @@ class GuestLauncher(private val host: Activity) {
         // The library is a list, and a list belongs to whatever way the user
         // holds the phone; the archive's orientation only applies while it runs.
         runCatching { host.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+        ApkResources.setDefaultDensity(host.resources.displayMetrics.densityDpi)
         // No guest, no guest frame rate: the window goes back to the panel's.
         runCatching {
             val panel = host.window.attributes
@@ -3654,10 +3789,24 @@ class GuestLauncher(private val host: Activity) {
                 ArmbatLog.i(TAG, "container sparse array bounds restored checked=$checked")
             }
         }
+        if (initialFocusApplied) {
+            initialFocusApplied = false
+            setInitialFocus(host.applicationInfo.targetSdkVersion < Build.VERSION_CODES.P)
+        }
         // A session that never built a world leaves the process usable.
         releaseWorld()
         endWorld()
     }
+
+    /** Sets the switch View and ViewRootImpl take from the target; false if it could not. */
+    private fun setInitialFocus(assigned: Boolean): Boolean =
+        runCatching {
+            for (name in arrayOf("android.view.ViewRootImpl", "android.view.View")) {
+                val field = Class.forName(name).getDeclaredField("sAlwaysAssignFocus")
+                field.isAccessible = true
+                field.setBoolean(null, assigned)
+            }
+        }.onFailure { ArmbatLog.w(TAG, "guest initial focus: $it") }.isSuccess
 
     /** Sets UtilConfig's switch as ActivityThread does at bind; false if it could not. */
     private fun setSparseArrayBounds(checked: Boolean): Boolean =
@@ -3917,9 +4066,11 @@ class GuestLauncher(private val host: Activity) {
      * ones expect a modern 1080p screen. Before API 9 xlarge support is off by
      * default, so an archive from that era that declares it explicitly was
      * built for the tablet/720p class, not for the WVGA phone; its assets may
-     * only carry a 1280x720 graphics config. The guest is given that size and
-     * the picture is then scaled to the real display. A fixed size in Settings
-     * replaces the era's, and the panel's own pixels replace both (see
+     * only carry a 1280x720 graphics config. The same goes for a later archive
+     * that supports no smaller screen: the tablet edition of ZombieSmash draws
+     * its artwork past every edge of the phone's. The guest is given that size
+     * and the picture is then scaled to the real display. A fixed size in
+     * Settings replaces the era's, and the panel's own pixels replace both (see
      * GuestScreen.Resolution).
      *
      * In widescreen the short side keeps that size and the long one follows the
@@ -3933,7 +4084,7 @@ class GuestLauncher(private val host: Activity) {
         resolution: GuestScreen.Resolution,
         targetSdk: Int,
         landscape: Boolean,
-        supportsXLarge: Boolean,
+        builtForXLarge: Boolean,
         widescreen: Boolean,
     ): Pair<Int, Int> {
         if (resolution == GuestScreen.Resolution.NATIVE) {
@@ -3946,8 +4097,8 @@ class GuestLauncher(private val host: Activity) {
             GuestScreen.Resolution.P1440 -> 1440 to 2560
             GuestScreen.Resolution.P2160 -> 2160 to 3840
             else -> when {
-                targetSdk < Build.VERSION_CODES.GINGERBREAD && supportsXLarge -> 720 to 1280
-                targetSdk <= Build.VERSION_CODES.KITKAT -> 480 to 800
+                targetSdk <= Build.VERSION_CODES.KITKAT ->
+                    if (builtForXLarge) 720 to 1280 else 480 to 800
                 targetSdk <= Build.VERSION_CODES.LOLLIPOP_MR1 -> 720 to 1280
                 else -> 1080 to 1920
             }
@@ -4753,6 +4904,10 @@ class GuestLauncher(private val host: Activity) {
             "android.permission.WRITE_EXTERNAL_STORAGE",
             "android.permission.ACCESS_MEDIA_LOCATION",
         )
+        const val SMALLER_SCREENS = ApplicationInfo.FLAG_SUPPORTS_SMALL_SCREENS or
+            ApplicationInfo.FLAG_SUPPORTS_NORMAL_SCREENS or
+            ApplicationInfo.FLAG_SUPPORTS_LARGE_SCREENS
+        const val S3TC_EXTENSION = "GL_EXT_texture_compression_s3tc"
         // The densities the platform recognises. A virtual screen takes the one
         // nearest its reference, so a guest sees a real device's configuration.
         val DENSITY_BUCKETS = intArrayOf(120, 160, 240, 320, 480, 640)

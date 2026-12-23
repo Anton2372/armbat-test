@@ -284,7 +284,12 @@ struct GuestContainer::Impl {
         // the moment they initialize, and the main thread is one of the threads
         // they stop.
         InitGuestSignals(arena);
-        machine->SetSafePointHandler(&DeliverGuestSignals);
+        machine->SetSafePointHandler([this](A32Machine& taker) {
+            if (const int signal = DeliverGuestSignals(taker); signal != 0) {
+                kernel->EndOnSignal(taker, signal, static_cast<std::uint32_t>(::gettid()));
+                taker.Stop();
+            }
+        });
         RegisterLiveGuestThread(*machine);
 
         loader = std::make_unique<Elf32Loader>(arena);
@@ -376,6 +381,7 @@ struct GuestContainer::Impl {
             child->CopySvcHandlersFrom(*machine);
             child->CopySafePointHandlerFrom(*machine);
             child->SetReturnTrap(machine->ReturnTrap());
+            child->SetBlockedSignals(start.blocked_signals);
             {
                 const std::lock_guard lock(spawned_mutex);
                 spawned.push_back(child);
@@ -386,13 +392,14 @@ struct GuestContainer::Impl {
             std::future<std::uint32_t> tid = tid_ready->get_future();
             std::thread([this, child, start, tid_ready] {
                 const std::uint32_t self = static_cast<std::uint32_t>(::gettid());
+                // Before the parent learns the tid: it may signal it at once.
+                armbat::RegisterLiveGuestThread(*child);
                 tid_ready->set_value(self);
                 kernel->PrepareThread(start.clear_tid);
                 kernel->AttachCloneToken(start.token);
                 ARMBAT_LOG_INFO("Armbat",
                                     "clone: tid=%u entry=0x%08x sp=0x%08x tls=0x%08x thumb=%d",
                                     self, start.entry, start.sp, start.tls, start.thumb ? 1 : 0);
-                armbat::RegisterLiveGuestThread(*child);
                 child->EnterClonedThread(start.regs, start.entry, start.sp, start.tls,
                                          start.thumb);
                 armbat::UnregisterLiveGuestThread(*child);
@@ -1254,9 +1261,13 @@ struct GuestContainer::Impl {
         const std::string guest_shared_root = shared_root;
         const std::string host_shared_dir =
             guest_shared_root.empty() ? std::string() : guest_shared_root + "/";
-        // <data dir>/lib in both spellings, built once: the mapper runs for
-        // every path the guest names.
-        const std::array<std::string, 2> lib_links{host_data_dir + "lib", data_alias + "lib"};
+        // <data dir>/lib in every spelling, built once: the mapper runs for
+        // every path the guest names. The first two are the container's, the
+        // next two the archive's own, and the last is what GuestDex turns the
+        // archive's own into in its Java code.
+        const std::array<std::string, 5> lib_links{
+            host_data_dir + "lib", data_alias + "lib", "/data/data/" + guest_package + "/lib",
+            "/data/user/0/" + guest_package + "/lib", data_root + "/lib"};
         kernel->SetPathMapper([this, host_data_dir, data_alias, lib_links, cache_dir,
                                cpu_info_path, proc_stat_path, cpu_topology_path, guest_package,
                                guest_obb_root, guest_external_root, guest_shared_root,
@@ -1277,7 +1288,7 @@ struct GuestContainer::Impl {
             // libunity from ApplicationInfo.dataDir + "/lib". Every guest is a
             // 32-bit application, but the data directory it is handed is the
             // container's, which has no such link because the container is
-            // 64-bit. In either spelling, that lib is the archive's libraries.
+            // 64-bit. In any spelling, that lib is the archive's libraries.
             for (const std::string& link : lib_links) {
                 if (path.compare(0, link.size(), link) == 0 &&
                     (path.size() == link.size() || path[link.size()] == '/')) {
@@ -2634,6 +2645,23 @@ std::string GuestContainer::LoadApk(const std::string& apk_path, const std::stri
         ARMBAT_LOG_INFO("Armbat", "stdio: legacy stream layout compatibility loaded");
     }
 
+    // Every archive's libraries go into this one directory. On a device it only
+    // holds the application's own, so what the last archive left has to go: the
+    // linker looks here first and would take its libcrypto.so for the platform's.
+    {
+        const std::vector<std::string> own = apk.NativeLibraries();
+        std::vector<std::filesystem::path> stale;
+        std::error_code code;
+        for (std::filesystem::directory_iterator it(impl_->app_lib_dir, code), end;
+             !code && it != end; it.increment(code)) {
+            if (std::find(own.begin(), own.end(), it->path().filename().string()) == own.end()) {
+                stale.push_back(it->path());
+            }
+        }
+        for (const std::filesystem::path& path : stale) {
+            std::filesystem::remove(path, code);
+        }
+    }
     std::vector<GuestApk::ExtractedNative> extracted;
     std::string extract_error;
     if (!apk.ExtractNativeLibraries(impl_->app_lib_dir, &extracted, &extract_error)) {
@@ -2698,12 +2726,10 @@ std::string GuestContainer::LoadApk(const std::string& apk_path, const std::stri
     return report;
 }
 
-std::uint32_t RouteGuestSignal(std::uint32_t tid, int signal) {
-    if (tid == 0) {
-        return 0;
-    }
-    std::lock_guard lock(g_context_routing_mutex);
-    std::uint32_t target = tid;
+namespace {
+
+// With g_context_routing_mutex held.
+std::uint32_t RoutedThread(std::uint32_t tid) {
     for (std::uint32_t i = 0; i < kWorkerSlotLimit; ++i) {
         if (g_lender_tid[i].load(std::memory_order_acquire) != tid) {
             continue;
@@ -2713,10 +2739,21 @@ std::uint32_t RouteGuestSignal(std::uint32_t tid, int signal) {
         // idle borrower sits in host/Java code and will never reach a guest safe
         // point, so the parked lender has to run the handler instead.
         if (borrower != 0 && g_borrower_guest_depth[i].load(std::memory_order_acquire) != 0) {
-            target = borrower;
+            return borrower;
         }
         break;
     }
+    return tid;
+}
+
+}  // namespace
+
+std::uint32_t RouteGuestSignal(std::uint32_t tid, const GuestSignalInfo& signal) {
+    if (tid == 0) {
+        return 0;
+    }
+    const std::lock_guard lock(g_context_routing_mutex);
+    const std::uint32_t target = RoutedThread(tid);
     if (FindLiveGuestThread(target) == nullptr) {
         return 0;
     }
@@ -2724,10 +2761,15 @@ std::uint32_t RouteGuestSignal(std::uint32_t tid, int signal) {
     return target;
 }
 
-std::uint32_t TakeGuestSignalForDelivery(A32Machine& machine) {
+bool GuestSignalBlocked(std::uint32_t tid, int signal) {
     const std::lock_guard lock(g_context_routing_mutex);
-    const std::uint32_t signal = machine.TakePendingSignal();
-    if (signal != 0) {
+    return GuestThreadBlocks(RoutedThread(tid), signal);
+}
+
+GuestSignalInfo TakeGuestSignalForDelivery(A32Machine& machine) {
+    const std::lock_guard lock(g_context_routing_mutex);
+    const GuestSignalInfo signal = machine.TakePendingSignal(~machine.BlockedSignals());
+    if (signal.signal != 0) {
         machine.BeginSignalDelivery();
     }
     return signal;

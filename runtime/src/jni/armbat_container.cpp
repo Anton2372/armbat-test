@@ -337,6 +337,14 @@ Java_dev_armbat_GuestNatives_readMemory(JNIEnv* env, jobject /*self*/, jlong add
     return array;
 }
 
+extern "C" JNIEXPORT jstring JNICALL
+Java_dev_armbat_GuestNatives_hostPath(JNIEnv* env, jclass /*type*/, jstring path) {
+    armbat::GuestContainer* container = g_container.get();
+    return container == nullptr
+               ? path
+               : env->NewStringUTF(container->MapPath(StringOf(env, path)).c_str());
+}
+
 // Answers null when the guest's linker took the file, an empty string when the
 // file is not an ARMv7 image and the platform should answer instead, and the
 // linker's reason otherwise.
@@ -1614,6 +1622,11 @@ Java_dev_armbat_GuestNatives_setProcessName(JNIEnv* env, jclass /*self*/, jstrin
 extern "C" JNIEXPORT void JNICALL
 Java_dev_armbat_GuestNatives_network(JNIEnv* /*env*/, jclass /*self*/, jboolean enabled) {
     armbat::SetGuestNetworkEnabled(enabled == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_armbat_GuestNatives_s3tcTextures(JNIEnv* /*env*/, jclass /*self*/, jboolean declared) {
+    armbat::SetGuestS3tcTextures(declared == JNI_TRUE);
 }
 
 // The picture the guest draws passes through a sharpening pass on its way to
