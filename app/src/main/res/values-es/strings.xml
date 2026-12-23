@@ -175,4 +175,7 @@
     <string name="delete_confirm_detail">%1$s se quitará de la biblioteca. Sus datos y partidas guardadas permanecen en el dispositivo.</string>
     <string name="shortcut_title">Acceso directo en la pantalla de inicio</string>
     <string name="shortcut_unsupported">El lanzador del sistema no admite accesos directos fijados.</string>
+    <string name="fps_counter">Contador de FPS</string>
+    <string name="fps_counter_on">Se muestra sobre el juego</string>
+    <string name="fps_counter_off">Oculto</string>
 </resources>

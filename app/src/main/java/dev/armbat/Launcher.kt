@@ -1260,8 +1260,10 @@ fun SettingsScreen(
                 val fpsContext = LocalContext.current
                 var fpsShown by remember { mutableStateOf(FpsOverlay.isEnabled(fpsContext)) }
                 ToggleRow(
-                    title = "Счётчик FPS",
-                    summary = if (fpsShown) "Показывается поверх игры" else "Скрыт",
+                    title = stringResource(R.string.fps_counter),
+                    summary = stringResource(
+                        if (fpsShown) R.string.fps_counter_on else R.string.fps_counter_off,
+                    ),
                     checked = fpsShown,
                     onToggle = {
                         fpsShown = !fpsShown

@@ -176,4 +176,7 @@
     <string name="delete_confirm_detail">%1$s 将从库中移除。其数据和存档仍保留在设备上。</string>
     <string name="shortcut_title">主屏幕快捷方式</string>
     <string name="shortcut_unsupported">系统启动器不支持固定快捷方式。</string>
+    <string name="fps_counter">帧率计数器</string>
+    <string name="fps_counter_on">显示在游戏画面上</string>
+    <string name="fps_counter_off">已隐藏</string>
 </resources>

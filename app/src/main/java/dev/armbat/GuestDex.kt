@@ -439,6 +439,9 @@ object GuestDex {
         } else {
             emptySet()
         }
+        // Unity sets its renderer through its own subclass of GLSurfaceView, so
+        // that class is the owner of the setRenderer call.
+        val surfaceViews = subclassesOf(dex, GL_SURFACE_VIEW_CLASS)
         val brokenReferences = mutableSetOf<String>()
         val rewriter = DexRewriter(object : RewriterModule() {
             override fun getInstructionRewriter(rewriters: Rewriters): Rewriter<Instruction> {
@@ -462,7 +465,7 @@ object GuestDex {
                                 }
                             }
                         }
-                        presentation(instruction)?.let { return it }
+                        presentation(instruction, surfaceViews)?.let { return it }
                         connectivityQuery(instruction)?.let { return it }
                         tlsProtocols(instruction)?.let { return it }
                         displayRotation(instruction)?.let { return it }
@@ -1077,7 +1080,7 @@ object GuestDex {
      * An archive that presents from native code has none of these calls and is
      * left exactly as it was.
      */
-    private fun presentation(instruction: Instruction): Instruction? {
+    private fun presentation(instruction: Instruction, surfaceViews: Set<String>): Instruction? {
         // A super call names the implementation to run and must never become a virtual call:
         // the helper would dispatch back into an override of the same method.
         if (instruction.opcode == Opcode.INVOKE_SUPER ||
@@ -1087,10 +1090,13 @@ object GuestDex {
         }
         val reference = (instruction as? ReferenceInstruction)?.reference
             as? MethodReference ?: return null
-        return asStatic(instruction, presentationTarget(reference) ?: return null)
+        return asStatic(instruction, presentationTarget(reference, surfaceViews) ?: return null)
     }
 
-    private fun presentationTarget(reference: MethodReference): MethodReference? = when {
+    private fun presentationTarget(
+        reference: MethodReference,
+        surfaceViews: Set<String>,
+    ): MethodReference? = when {
         reference.name == "eglSwapBuffers" && reference.definingClass in EGL_SWAP_CLASSES ->
             ImmutableMethodReference(
                 GUEST_PRESENT,
@@ -1106,7 +1112,8 @@ object GuestDex {
                 reference.returnType,
             )
         reference.name == "setRenderer" &&
-            reference.definingClass == GL_SURFACE_VIEW_CLASS &&
+            (reference.definingClass == GL_SURFACE_VIEW_CLASS ||
+                reference.definingClass in surfaceViews) &&
             reference.parameterTypes.size == 1 ->
             ImmutableMethodReference(
                 GUEST_PRESENT,
@@ -1187,6 +1194,16 @@ object GuestDex {
             }
         }
         return resolveWebViewOwners(dexes)
+    }
+
+    /** The classes of [dex] that extend [root], directly or not. */
+    private fun subclassesOf(dex: DexFile, root: String): Set<String> {
+        val superclasses = dex.classes.associate { it.type to it.superclass }
+        return superclasses.keys.filterTo(HashSet()) { type ->
+            generateSequence(superclasses[type]) { superclasses[it] }
+                .take(32)
+                .any { it == root }
+        }
     }
 
     private fun resolveWebViewOwners(dexes: Iterable<DexFile>): Set<String> {
