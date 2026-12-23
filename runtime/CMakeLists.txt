@@ -109,7 +109,7 @@ set(ARMBAT_GUEST_ARCH_FLAGS
 )
 # Linked against no libc: every import stays unresolved on purpose.
 set(ARMBAT_GUEST_BARE_FLAGS ${ARMBAT_GUEST_ARCH_FLAGS}
-    "-O2"
+    "-O3"
     "-fPIC"
     "-shared"
     "-nostdlib"
@@ -121,7 +121,7 @@ set(ARMBAT_GUEST_BARE_FLAGS ${ARMBAT_GUEST_ARCH_FLAGS}
 # Normally linked: keeps libc.so/libdl.so in DT_NEEDED and calls bionic instead
 # of raw syscalls.
 set(ARMBAT_GUEST_LINKED_FLAGS ${ARMBAT_GUEST_ARCH_FLAGS}
-    "-O2"
+    "-O3"
     "-fPIC"
     "-shared"
     "-Wl,--build-id=none"
@@ -347,7 +347,7 @@ add_custom_command(
     OUTPUT "${_sysroot_boot}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${_guest_lib_dir}"
     COMMAND "${CMAKE_C_COMPILER}" ${ARMBAT_GUEST_ARCH_FLAGS}
-            "-O2"
+            "-O3"
             "-fPIE"
             "-nostdlib"
             "-Wl,-pie"
