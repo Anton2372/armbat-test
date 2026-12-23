@@ -447,10 +447,27 @@ class GuestActivity : ComponentActivity() {
                 .putExtra(EXTRA_LABEL, label)
                 .putExtra(EXTRA_ICON, iconPath)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val activity = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
+                .firstOrNull { it is android.app.Activity }
             if (!resume) {
                 intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                context.startActivity(intent)
+            } else if (activity == null) {
+                context.startActivity(intent)
+            } else {
+                // A hung guest looks like a live one from here, so the person
+                // decides whether to go back to it or to start over.
+                android.app.AlertDialog.Builder(activity)
+                    .setTitle(label)
+                    .setMessage("Игра уже запущена")
+                    .setPositiveButton("Продолжить") { _, _ -> context.startActivity(intent) }
+                    .setNegativeButton("Перезапустить") { _, _ ->
+                        previousGuestPid(context)?.let { android.os.Process.killProcess(it) }
+                        marker.delete()
+                        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                    }
+                    .show()
             }
-            context.startActivity(intent)
         }
 
         /** The process a previous standalone world left behind, if it still runs. */
