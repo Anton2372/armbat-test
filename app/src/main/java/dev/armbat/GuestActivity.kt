@@ -71,6 +71,7 @@ class GuestActivity : ComponentActivity() {
     private var askedPermissions = false
     private var askedStorage = false
     private var backKeyDelivered = false
+    private val fps = FpsOverlay(this)
 
     private val permissions = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -314,6 +315,7 @@ class GuestActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             hideSystemBars()
+            fps.show()
         }
         // The shade and the screenshot toolbar take only the focus, without
         // a pause, so the archive has to hear of it from here.
@@ -347,6 +349,7 @@ class GuestActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        fps.hide()
         ArmbatLog.i(
             TAG,
             "host destroy finishing=$isFinishing changingConfig=$isChangingConfigurations " +

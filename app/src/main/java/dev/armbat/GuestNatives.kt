@@ -315,6 +315,9 @@ internal object GuestNatives {
     /** Forwards one android.app.Activity lifecycle step to the archive. */
     external fun lifecycle(event: Int)
 
+    /** Frames the guest's native code has presented since the process began. */
+    external fun presentedFrames(): Int
+
     /**
      * Initialises the vendor library an archive carries, the way the platform
      * of its own device does before an application's threads start.

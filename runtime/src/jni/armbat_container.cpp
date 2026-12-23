@@ -37,6 +37,9 @@
 #include "armbat/image_enhance.h"
 #include "armbat/jni_bridge.h"
 
+// Counted by the eglSwapBuffers handler (see guest_android.cpp).
+extern std::atomic<unsigned int> armbat_presented_frames;
+
 namespace {
 
 std::mutex g_mutex;
@@ -1119,6 +1122,11 @@ Java_dev_armbat_GuestNatives_key(JNIEnv* env, jobject /*self*/, jobject event) {
         return JNI_FALSE;
     }
     return armbat::GuestInputQueue::Instance().Push(std::move(input)) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_armbat_GuestNatives_presentedFrames(JNIEnv* /*env*/, jobject /*self*/) {
+    return static_cast<jint>(armbat_presented_frames.load(std::memory_order_relaxed));
 }
 
 // Android's activity lifecycle, forwarded to the archive's callbacks in the

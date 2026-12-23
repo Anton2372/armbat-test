@@ -51,6 +51,9 @@
 // and the only data EGL exchanges are int arrays, which are copied across the
 // address-space boundary.
 
+// Read by the frame counter overlay (see armbat_container.cpp).
+std::atomic<unsigned int> armbat_presented_frames{0};
+
 namespace armbat {
 
 namespace {
@@ -2226,6 +2229,7 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
         // is sharpened into the real backbuffer now, before it is handed over.
         image::Present(display, surface);
         const int result = function != nullptr ? function(display, surface) : 0;
+        armbat_presented_frames.fetch_add(1, std::memory_order_relaxed);
         call.Return(static_cast<std::uint32_t>(result));
     });
     registry.Add("eglSwapInterval", [](HleCall& call) {
