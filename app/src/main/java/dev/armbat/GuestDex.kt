@@ -92,7 +92,7 @@ import java.util.zip.ZipFile
 object GuestDex {
 
     /** Bump when the rewrite rules or the cache layout change. */
-    private const val CACHE_VERSION = 43
+    private const val CACHE_VERSION = 44
 
     private const val CACHE_MARKER = ".ok"
     private const val DEX_CLASS_LOADER_CLASS = "Ldalvik/system/DexClassLoader;"
@@ -215,7 +215,8 @@ object GuestDex {
     private const val EGL11_CLASS = "Ljavax/microedition/khronos/egl/EGL11;"
     private const val EGL14_CLASS = "Landroid/opengl/EGL14;"
     private const val BYTE_BUFFER_CLASS = "Ljava/nio/ByteBuffer;"
-    private const val GL_SURFACE_VIEW_CLASS = "Landroid/opengl/GLSurfaceView;"
+        private const val GL_SURFACE_VIEW_CLASS = "Landroid/opengl/GLSurfaceView;"
+    private const val UNITY_PLAYER_CLASS = "Lcom/unity3d/player/UnityPlayer;"
     private const val GUEST_PRESENT = "Ldev/armbat/GuestPresent;"
 
     private const val WEBVIEW_CLASS = "Landroid/webkit/WebView;"
@@ -401,6 +402,7 @@ object GuestDex {
                     EGL11_CLASS,
                     EGL14_CLASS,
                     GL_SURFACE_VIEW_CLASS,
+                    UNITY_PLAYER_CLASS,
                     ADS_SDK_CLASS,
                     PLAY_SERVICES_UTIL_CLASS,
                     PLAY_SERVICES_AVAILABILITY_CLASS,
@@ -1121,6 +1123,26 @@ object GuestDex {
                 listOf(GL_SURFACE_VIEW_CLASS) + reference.parameterTypes,
                 reference.returnType,
             )
+                    reference.name == "nativeRender" &&
+            reference.definingClass == UNITY_PLAYER_CLASS &&
+            reference.parameterTypes.isEmpty() &&
+            reference.returnType == "Z" ->
+            ImmutableMethodReference(
+                GUEST_PRESENT,
+                "unityNativeRender",
+                listOf("Ljava/lang/Object;"),
+                "Z",
+            )
+        reference.name == "nativeRender" &&
+            reference.definingClass == UNITY_PLAYER_CLASS &&
+            reference.parameterTypes.isEmpty() &&
+            reference.returnType == "V" ->
+            ImmutableMethodReference(
+                GUEST_PRESENT,
+                "unityNativeRenderVoid",
+                listOf("Ljava/lang/Object;"),
+                "V",
+            )
         reference.name == "allocateDirect" &&
             reference.definingClass == BYTE_BUFFER_CLASS &&
             reference.parameterTypes == listOf("I") ->
@@ -1146,6 +1168,7 @@ object GuestDex {
             is Instruction35c -> {
                 val opcode = when (instruction.opcode) {
                     Opcode.INVOKE_VIRTUAL,
+                    Opcode.INVOKE_DIRECT,
                     Opcode.INVOKE_INTERFACE,
                     -> Opcode.INVOKE_STATIC
                     Opcode.INVOKE_STATIC -> Opcode.INVOKE_STATIC
@@ -1165,6 +1188,7 @@ object GuestDex {
             is Instruction3rc -> {
                 val opcode = when (instruction.opcode) {
                     Opcode.INVOKE_VIRTUAL_RANGE,
+                    Opcode.INVOKE_DIRECT_RANGE,
                     Opcode.INVOKE_INTERFACE_RANGE,
                     -> Opcode.INVOKE_STATIC_RANGE
                     Opcode.INVOKE_STATIC_RANGE -> Opcode.INVOKE_STATIC_RANGE

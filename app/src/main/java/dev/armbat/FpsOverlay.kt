@@ -6,12 +6,17 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.Window
 import android.view.WindowManager
 import android.widget.TextView
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 /**
@@ -19,8 +24,9 @@ import kotlin.math.roundToInt
  *
  * It lives in a panel window of its own, so it stays above the guest's surface
  * and takes neither the focus nor the touches outside itself. It counts the
- * eglSwapBuffers calls of the guest's native code and the frames presented
- * from Java, which [GuestPresent] sees.
+ * eglSwapBuffers calls of the guest's native code, the frames presented from
+ * Java which [GuestPresent] sees, and falls back to Window FrameMetrics for
+ * engines (such as legacy UnityPlayer) that present via SurfaceView directly.
  */
 class FpsOverlay(private val activity: Activity) {
 
@@ -28,12 +34,16 @@ class FpsOverlay(private val activity: Activity) {
     private var lastFrames = 0
     private var lastTime = 0L
 
+    private val fallbackFrames = AtomicInteger(0)
+    private var frameMetricsListener: Window.OnFrameMetricsAvailableListener? = null
+
     private val tick = object : Runnable {
         override fun run() {
             val label = view ?: return
             val now = SystemClock.uptimeMillis()
-            val frames = runCatching { GuestNatives.presentedFrames() }.getOrDefault(0) +
+            val primaryFrames = runCatching { GuestNatives.presentedFrames() }.getOrDefault(0) +
                 GuestPresent.presentedFrames.get()
+            val frames = if (primaryFrames > 0) primaryFrames else fallbackFrames.get()
             val count = frames - lastFrames
             label.text = if (count > 0 && lastTime != 0L) {
                 "FPS ${(count * 1000f / (now - lastTime)).roundToInt()}"
@@ -104,9 +114,36 @@ class FpsOverlay(private val activity: Activity) {
             .onSuccess {
                 view = label
                 lastTime = 0L
+                lastFrames = 0
+                fallbackFrames.set(0)
+                attachFrameMetrics()
                 label.post(tick)
             }
             .onFailure { ArmbatLog.w("Armbat", "fps overlay: $it") }
+    }
+
+    private fun attachFrameMetrics() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        if (frameMetricsListener != null) return
+        val listener = Window.OnFrameMetricsAvailableListener { _, _, dropCount ->
+            if (dropCount == 0) {
+                fallbackFrames.incrementAndGet()
+            }
+        }
+        runCatching {
+            activity.window.addOnFrameMetricsAvailableListener(
+                listener,
+                Handler(Looper.getMainLooper()),
+            )
+            frameMetricsListener = listener
+        }
+    }
+
+    private fun detachFrameMetrics() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        val listener = frameMetricsListener ?: return
+        frameMetricsListener = null
+        runCatching { activity.window.removeOnFrameMetricsAvailableListener(listener) }
     }
 
     companion object {
@@ -124,6 +161,7 @@ class FpsOverlay(private val activity: Activity) {
     fun hide() {
         val label = view ?: return
         view = null
+        detachFrameMetrics()
         label.removeCallbacks(tick)
         runCatching { activity.windowManager.removeViewImmediate(label) }
     }

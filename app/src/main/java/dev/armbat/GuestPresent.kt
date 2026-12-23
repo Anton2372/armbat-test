@@ -39,6 +39,12 @@ object GuestPresent {
      */
     val presentedFrames = java.util.concurrent.atomic.AtomicInteger()
 
+    @Volatile
+    private var cachedUnityRenderMethod: java.lang.reflect.Method? = null
+
+    @Volatile
+    private var cachedUnityRenderClass: Class<*>? = null
+
     /** Sharpens the frame the current context has just finished. */
     @JvmStatic
     fun present() {
@@ -47,6 +53,39 @@ object GuestPresent {
 
     /** The native half; called once per presentation, never on its own. */
     private external fun nativePresent()
+
+    /**
+     * Intercepts `com.unity3d.player.UnityPlayer.nativeRender()` (boolean return).
+     * Legacy Unity versions (3.x/4.x/5.x) drive their render loop from Java
+     * calling `nativeRender()` per frame while swapping buffers directly via
+     * `eglGetProcAddress` / `SurfaceView` outside the container's EGL hook.
+     */
+    @JvmStatic
+    fun unityNativeRender(player: Any): Boolean {
+        val result = invokeUnityNativeRender(player)
+        if (result != false) {
+            presentedFrames.incrementAndGet()
+        }
+        return (result as? Boolean) ?: true
+    }
+
+    /** Intercepts `com.unity3d.player.UnityPlayer.nativeRender()` (void return). */
+    @JvmStatic
+    fun unityNativeRenderVoid(player: Any) {
+        invokeUnityNativeRender(player)
+        presentedFrames.incrementAndGet()
+    }
+
+    private fun invokeUnityNativeRender(player: Any): Any? {
+        val cls = player.javaClass
+        var method = cachedUnityRenderMethod
+        if (method == null || cachedUnityRenderClass !== cls) {
+            method = cls.getDeclaredMethod("nativeRender").apply { isAccessible = true }
+            cachedUnityRenderMethod = method
+            cachedUnityRenderClass = cls
+        }
+        return method!!.invoke(player)
+    }
 
     /**
      * `EGL10.eglSwapBuffers` and `EGL11.eglSwapBuffers`, as a static call.
@@ -123,3 +162,4 @@ object GuestPresent {
         }
     }
 }
+
