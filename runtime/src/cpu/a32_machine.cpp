@@ -780,9 +780,6 @@ struct A32Machine::Impl {
         if (!config.block_linking) {
             user_config.optimizations &= ~Dynarmic::OptimizationFlag::BlockLinking;
         }
-        // TEST BUILD: no JIT optimizations, to see whether the broken shadows and
-        // skid marks come from translated code. Slow on purpose; revert after.
-        user_config.optimizations = Dynarmic::no_optimizations;
         // cp15 must be installed before the Jit is built: the coprocessor table is
         // read when blocks are compiled, and `mrc p15` appears in ordinary code.
         user_config.coprocessors[15] = std::make_shared<Cp15>(&tls_base);
