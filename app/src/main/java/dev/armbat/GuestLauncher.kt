@@ -3389,6 +3389,10 @@ class GuestLauncher(private val host: Activity) {
      */
     fun pause() {
         val hosted = hosted ?: return
+        // Already paused by the focus loss that came before the host's pause.
+        if (focusPaused && !hosted.resumed) {
+            return
+        }
         hosted.resumed = false
         val start = android.os.SystemClock.uptimeMillis()
         try {
@@ -3400,14 +3404,30 @@ class GuestLauncher(private val host: Activity) {
         }
     }
 
+    private val PAUSE_ON_FOCUS_LOSS = setOf("com.rebuilt.abgo", "com.rovio.angrybirdsgo")
+
+    /** The guest was paused for a focus loss and not resumed yet. */
+    private var focusPaused = false
+
     /** The host window gained or lost the focus while it stayed resumed. */
     fun onHostFocus(hasFocus: Boolean) {
         val hosted = hosted ?: return
+        if (hasFocus && focusPaused) {
+            resume()
+            return
+        }
         if (!hosted.resumed) {
             return
         }
         runCatching { windowFocus(hosted, hasFocus) }
             .onFailure { ArmbatLog.w(TAG, "window focus: ${hosted.info.name}: $it") }
+        // Angry Birds Go keeps racing after a focus loss and pauses only on
+        // onPause. It stays paused until the focus comes back: resuming at
+        // once crashed its font renderer.
+        if (!hasFocus && session?.prepared?.packageName in PAUSE_ON_FOCUS_LOSS) {
+            pause()
+            focusPaused = true
+        }
     }
 
     /** Whether an archive is loaded and holding this process's window. */
@@ -3485,6 +3505,7 @@ class GuestLauncher(private val host: Activity) {
      */
     fun resume() {
         val hosted = hosted ?: return
+        focusPaused = false
         val start = android.os.SystemClock.uptimeMillis()
         var failure: Throwable? = null
         try {
