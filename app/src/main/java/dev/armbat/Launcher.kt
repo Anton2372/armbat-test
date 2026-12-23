@@ -1257,6 +1257,18 @@ fun SettingsScreen(
                     onToggle = { onStandalone(!standalone) },
                 )
                 HoloDivider()
+                val fpsContext = LocalContext.current
+                var fpsShown by remember { mutableStateOf(FpsOverlay.isEnabled(fpsContext)) }
+                ToggleRow(
+                    title = "Счётчик FPS",
+                    summary = if (fpsShown) "Показывается поверх игры" else "Скрыт",
+                    checked = fpsShown,
+                    onToggle = {
+                        fpsShown = !fpsShown
+                        FpsOverlay.setEnabled(fpsContext, fpsShown)
+                    },
+                )
+                HoloDivider()
                 // The log is the only diagnostic channel there is, so how much
                 // of it is kept is a general choice, not behind a developer
                 // property that needs adb.

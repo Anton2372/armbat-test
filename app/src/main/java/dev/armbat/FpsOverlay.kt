@@ -19,8 +19,8 @@ import kotlin.math.roundToInt
  *
  * It lives in a panel window of its own, so it stays above the guest's surface
  * and takes neither the focus nor the touches outside itself. It counts the
- * eglSwapBuffers calls of the guest's native code; a game whose frames are
- * presented by a Java GLSurfaceView makes none, and reads as a dash.
+ * eglSwapBuffers calls of the guest's native code and the frames presented
+ * from Java, which [GuestPresent] sees.
  */
 class FpsOverlay(private val activity: Activity) {
 
@@ -32,7 +32,8 @@ class FpsOverlay(private val activity: Activity) {
         override fun run() {
             val label = view ?: return
             val now = SystemClock.uptimeMillis()
-            val frames = runCatching { GuestNatives.presentedFrames() }.getOrDefault(0)
+            val frames = runCatching { GuestNatives.presentedFrames() }.getOrDefault(0) +
+                GuestPresent.presentedFrames.get()
             val count = frames - lastFrames
             label.text = if (count > 0 && lastTime != 0L) {
                 "FPS ${(count * 1000f / (now - lastTime)).roundToInt()}"
@@ -47,6 +48,10 @@ class FpsOverlay(private val activity: Activity) {
 
     @SuppressLint("ClickableViewAccessibility")
     fun show() {
+        if (!isEnabled(activity)) {
+            hide()
+            return
+        }
         if (view != null) {
             return
         }
@@ -102,6 +107,18 @@ class FpsOverlay(private val activity: Activity) {
                 label.post(tick)
             }
             .onFailure { ArmbatLog.w("Armbat", "fps overlay: $it") }
+    }
+
+    companion object {
+        // A file and not a preference: the switch is flipped in the library's
+        // process and read in the guest's, which would cache the preference.
+        private fun offMarker(context: Context) = java.io.File(context.filesDir, "fps-off")
+
+        fun isEnabled(context: Context): Boolean = !offMarker(context).exists()
+
+        fun setEnabled(context: Context, on: Boolean) {
+            if (on) offMarker(context).delete() else offMarker(context).createNewFile()
+        }
     }
 
     fun hide() {

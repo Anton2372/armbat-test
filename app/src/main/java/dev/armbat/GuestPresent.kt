@@ -33,6 +33,12 @@ object GuestPresent {
      */
     private val insideFrame = ThreadLocal.withInitial { false }
 
+    /**
+     * Frames presented from Java, for [FpsOverlay]; the native counter sees
+     * only the guest's own eglSwapBuffers.
+     */
+    val presentedFrames = java.util.concurrent.atomic.AtomicInteger()
+
     /** Sharpens the frame the current context has just finished. */
     @JvmStatic
     fun present() {
@@ -59,6 +65,7 @@ object GuestPresent {
         if (insideFrame.get()) {
             return true
         }
+        presentedFrames.incrementAndGet()
         return egl.eglSwapBuffers(display, surface)
     }
 
@@ -69,6 +76,7 @@ object GuestPresent {
         if (insideFrame.get()) {
             return true
         }
+        presentedFrames.incrementAndGet()
         return EGL14.eglSwapBuffers(display, surface)
     }
 
@@ -111,6 +119,7 @@ object GuestPresent {
             // The renderer has drawn and the framework has not swapped yet, which
             // is the one moment in a Java-owned EGL the frame is complete.
             present()
+            presentedFrames.incrementAndGet()
         }
     }
 }
