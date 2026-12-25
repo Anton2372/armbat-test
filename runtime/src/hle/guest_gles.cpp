@@ -1794,6 +1794,9 @@ constexpr WithheldExtension kWithheldExtensions[] = {
     // g_s3tc_textures); for the others, hiding the capability lets engines
     // select the PVRTC/ETC1 assets this container serves instead of
     // requesting a cooked directory the archive may not carry.
+    // Textures allocated through it stay black on Adreno (Angry Birds Go);
+    // eglGetProcAddress withholds the entry point too.
+    {"GL_EXT_texture_storage", 0},
     {"GL_EXT_texture_compression_s3tc", 0},
     {"GL_EXT_texture_compression_s3tc_srgb", 0},
     {"GL_EXT_texture_compression_dxt1", 0},

@@ -2433,7 +2433,8 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
             call.Return(0);
             return;
         }
-        const std::uint32_t address = registry.Resolve(name);
+        const std::uint32_t address =
+            name == "glTexStorage2DEXT" ? 0 : registry.Resolve(name);
         // A null here is a function the guest then cannot call, and the only
         // other trace of it is the silence that follows.
         static std::mutex seen_mutex;
