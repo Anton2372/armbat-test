@@ -1797,6 +1797,9 @@ constexpr WithheldExtension kWithheldExtensions[] = {
     // Textures allocated through it stay black on Adreno (Angry Birds Go);
     // eglGetProcAddress withholds the entry point too.
     {"GL_EXT_texture_storage", 0},
+    // TEST BUILD: black textures in Angry Birds Go 1.4.3; revert after.
+    {"GL_AMD_compressed_ATC_texture", 0},
+    {"GL_ATI_texture_compression_atitc", 0},
     {"GL_EXT_texture_compression_s3tc", 0},
     {"GL_EXT_texture_compression_s3tc_srgb", 0},
     {"GL_EXT_texture_compression_dxt1", 0},
