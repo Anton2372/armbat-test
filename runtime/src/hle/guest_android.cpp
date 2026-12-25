@@ -41,6 +41,7 @@
 #include "armbat/hle.h"
 #include "armbat/image_enhance.h"
 #include "armbat/jni_bridge.h"
+#include "armbat/perf_stats.h"
 #include "armbat/trace.h"
 
 // The Android platform libraries an ARMv7 native activity imports: assets,
@@ -2274,6 +2275,9 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
         image::Present(display, surface);
         const int result = function != nullptr ? function(display, surface) : 0;
         armbat_presented_frames.fetch_add(1, std::memory_order_relaxed);
+        if (result != 0) {
+            perf::RecordFrame();
+        }
         call.Return(static_cast<std::uint32_t>(result));
     });
     registry.Add("eglSwapInterval", [](HleCall& call) {

@@ -92,7 +92,7 @@ import java.util.zip.ZipFile
 object GuestDex {
 
     /** Bump when the rewrite rules or the cache layout change. */
-    private const val CACHE_VERSION = 46
+    private const val CACHE_VERSION = 47
 
     private const val CACHE_MARKER = ".ok"
     private const val DEX_CLASS_LOADER_CLASS = "Ldalvik/system/DexClassLoader;"
@@ -383,6 +383,7 @@ object GuestDex {
         onStage: ((LaunchStage) -> Unit)? = null,
         legacyWebView: Boolean = false,
         webViewOwners: Set<String>? = null,
+        glSurfaceViewOwners: Set<String>? = null,
         legacySparseArrays: Boolean = false,
     ) {
         if (normalizeVersion(file)) {
@@ -424,6 +425,7 @@ object GuestDex {
                     SSL_SOCKET_CLASS,
                 ) + HTTP_CONNECTION_CLASSES +
                     (if (legacyWebView) listOf(WEBVIEW_CLASS) else emptyList()) +
+                    glSurfaceViewOwners.orEmpty() +
                     (if (legacySparseArrays) LEGACY_SPARSE_ARRAYS.keys else emptySet()),
             )
         ) {
@@ -443,13 +445,13 @@ object GuestDex {
         // method owner of inherited WebView API calls. Resolve the archive's
         // class hierarchy once so those call sites are dispatched as well.
         val legacyOwners = if (legacyWebView) {
-            webViewOwners ?: resolveWebViewOwners(listOf(dex))
+            webViewOwners ?: resolveSubclassOwners(listOf(dex), WEBVIEW_CLASS)
         } else {
             emptySet()
         }
-        // Unity sets its renderer through its own subclass of GLSurfaceView, so
-        // that class is the owner of the setRenderer call.
-        val surfaceViews = subclassesOf(dex, GL_SURFACE_VIEW_CLASS)
+        // The same owner rule applies to classes extending GLSurfaceView.
+        val glOwners = glSurfaceViewOwners
+            ?: resolveSubclassOwners(listOf(dex), GL_SURFACE_VIEW_CLASS)
         val brokenReferences = mutableSetOf<String>()
         val rewriter = DexRewriter(object : RewriterModule() {
             override fun getInstructionRewriter(rewriters: Rewriters): Rewriter<Instruction> {
@@ -473,7 +475,7 @@ object GuestDex {
                                 }
                             }
                         }
-                        presentation(instruction, surfaceViews)?.let { return it }
+                        presentation(instruction, glOwners)?.let { return it }
                         connectivityQuery(instruction)?.let { return it }
                         tlsProtocols(instruction)?.let { return it }
                         displayRotation(instruction)?.let { return it }
@@ -899,15 +901,18 @@ object GuestDex {
                     targets += entry to target
                 }
             }
+            val allTargets = targets.map { it.second }
             val webViewOwners = if (legacyWebView) {
-                collectWebViewOwners(targets.map { it.second })
+                collectSubclassOwners(allTargets, WEBVIEW_CLASS)
             } else {
                 emptySet()
             }
+            val glSurfaceViewOwners =
+                collectSubclassOwners(allTargets, GL_SURFACE_VIEW_CLASS)
             for ((_, target) in targets) {
                 rewrite(
                     target, packageName, data, obb, cpuInfo, onStage, legacyWebView,
-                    webViewOwners, legacySparseArrays,
+                    webViewOwners, glSurfaceViewOwners, legacySparseArrays,
                 )
                 target.setReadOnly()
             }
@@ -1089,7 +1094,10 @@ object GuestDex {
      * An archive that presents from native code has none of these calls and is
      * left exactly as it was.
      */
-    private fun presentation(instruction: Instruction, surfaceViews: Set<String>): Instruction? {
+    private fun presentation(
+        instruction: Instruction,
+        glSurfaceViewOwners: Set<String>,
+    ): Instruction? {
         // A super call names the implementation to run and must never become a virtual call:
         // the helper would dispatch back into an override of the same method.
         if (instruction.opcode == Opcode.INVOKE_SUPER ||
@@ -1099,12 +1107,15 @@ object GuestDex {
         }
         val reference = (instruction as? ReferenceInstruction)?.reference
             as? MethodReference ?: return null
-        return asStatic(instruction, presentationTarget(reference, surfaceViews) ?: return null)
+        return asStatic(
+            instruction,
+            presentationTarget(reference, glSurfaceViewOwners) ?: return null,
+        )
     }
 
     private fun presentationTarget(
         reference: MethodReference,
-        surfaceViews: Set<String>,
+        glSurfaceViewOwners: Set<String>,
     ): MethodReference? = when {
         reference.name == "eglSwapBuffers" && reference.definingClass in EGL_SWAP_CLASSES ->
             ImmutableMethodReference(
@@ -1122,7 +1133,7 @@ object GuestDex {
             )
         reference.name == "setRenderer" &&
             (reference.definingClass == GL_SURFACE_VIEW_CLASS ||
-                reference.definingClass in surfaceViews) &&
+                reference.definingClass in glSurfaceViewOwners) &&
             reference.parameterTypes.size == 1 ->
             ImmutableMethodReference(
                 GUEST_PRESENT,
@@ -1211,11 +1222,8 @@ object GuestDex {
             else -> null
         }
 
-    /**
-     * Descriptors of the archive's classes that derive from
-     * `android.webkit.WebView`, across all its dex files.
-     */
-    private fun collectWebViewOwners(files: List<File>): Set<String> {
+    /** Resolves descriptors of archive classes deriving from a framework class. */
+    private fun collectSubclassOwners(files: List<File>, baseClass: String): Set<String> {
         val dexes = ArrayList<DexFile>(files.size)
         for (file in files) {
             try {
@@ -1224,20 +1232,13 @@ object GuestDex {
                 // The rewrite of that file reports the unreadable dex itself.
             }
         }
-        return resolveWebViewOwners(dexes)
+        return resolveSubclassOwners(dexes, baseClass)
     }
 
-    /** The classes of [dex] that extend [root], directly or not. */
-    private fun subclassesOf(dex: DexFile, root: String): Set<String> {
-        val superclasses = dex.classes.associate { it.type to it.superclass }
-        return superclasses.keys.filterTo(HashSet()) { type ->
-            generateSequence(superclasses[type]) { superclasses[it] }
-                .take(32)
-                .any { it == root }
-        }
-    }
-
-    private fun resolveWebViewOwners(dexes: Iterable<DexFile>): Set<String> {
+    private fun resolveSubclassOwners(
+        dexes: Iterable<DexFile>,
+        baseClass: String,
+    ): Set<String> {
         val superclasses = HashMap<String, String?>()
         for (dex in dexes) {
             for (classDef in dex.classes) {
@@ -1249,10 +1250,10 @@ object GuestDex {
         while (changed) {
             changed = false
             for ((type, superclass) in superclasses) {
-                if (type == WEBVIEW_CLASS || type in owners) {
+                if (type == baseClass || type in owners) {
                     continue
                 }
-                if (superclass == WEBVIEW_CLASS || superclass in owners) {
+                if (superclass == baseClass || superclass in owners) {
                     owners += type
                     changed = true
                 }

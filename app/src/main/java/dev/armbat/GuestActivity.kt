@@ -55,6 +55,7 @@ import java.io.File
 class GuestActivity : ComponentActivity() {
 
     private lateinit var guest: GuestLauncher
+    private var overlay: PerfOverlay.Launch? = null
 
     /** The stage the boot screen shows while the archive is prepared. */
     private var stage by mutableStateOf(LaunchStage.PREPARE)
@@ -94,7 +95,8 @@ class GuestActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        guest = GuestLauncher(this)
+        overlay = readOverlay(intent)
+        guest = GuestLauncher(this) { overlay }
         // The archive has no activity left, so the task is over. A world that
         // was built never gets here: destroying it ends the process (see
         // GuestLauncher.destroy).
@@ -162,6 +164,7 @@ class GuestActivity : ComponentActivity() {
         archive = intent.getStringExtra(EXTRA_ARCHIVE) ?: return
         label = intent.getStringExtra(EXTRA_LABEL)
         iconPath = intent.getStringExtra(EXTRA_ICON)
+        overlay = readOverlay(intent)
         describeArchive()
         begin()
     }
@@ -426,9 +429,21 @@ class GuestActivity : ComponentActivity() {
         private const val EXTRA_LABEL = "label"
         private const val EXTRA_ICON = "icon"
         private const val RUNNING_MARKER = "running-guest"
+        private const val EXTRA_OVERLAY_PARTS = "overlay_parts"
+
+        private fun readOverlay(intent: Intent?): PerfOverlay.Launch? {
+            if (intent == null || !intent.hasExtra(EXTRA_OVERLAY_PARTS)) return null
+            val keys = intent.getStringArrayListExtra(EXTRA_OVERLAY_PARTS).orEmpty()
+            val parts = keys.mapNotNull { key ->
+                PerfOverlay.Part.entries.firstOrNull { it.key == key }
+            }.toSet()
+            return PerfOverlay.Launch(parts)
+        }
 
         /**
          * Opens the archive in an activity of its own.
+         *
+         * @param overlay settings resolved by the calling process; null reads them here.
          *
          * A separate task is the whole point: the guest has to survive leaving
          * the library and has to be reachable from recents and from the home
@@ -436,7 +451,13 @@ class GuestActivity : ComponentActivity() {
          * leaves the game rather than returning to a library that is not there.
          */
         @Suppress("DEPRECATION")
-        fun start(context: Context, apkPath: String, label: String?, iconPath: String?) {
+        fun start(
+            context: Context,
+            apkPath: String,
+            label: String?,
+            iconPath: String?,
+            overlay: PerfOverlay.Launch? = null,
+        ) {
             // A standalone world owns the :guest process and can only end it
             // from its own main thread (see GuestLauncher.endWorld). A guest
             // whose onPause never returns wedges that thread, so its process
@@ -456,6 +477,12 @@ class GuestActivity : ComponentActivity() {
                 .putExtra(EXTRA_LABEL, label)
                 .putExtra(EXTRA_ICON, iconPath)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (overlay != null) {
+                intent.putStringArrayListExtra(
+                    EXTRA_OVERLAY_PARTS,
+                    ArrayList(overlay.parts.map { it.key }),
+                )
+            }
             val activity = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
                 .firstOrNull { it is android.app.Activity }
             if (!resume) {
