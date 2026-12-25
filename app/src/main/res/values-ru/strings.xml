@@ -205,8 +205,10 @@
     <string name="shortcut_title">Иконка на рабочем столе</string>
     <string name="shortcut_unsupported">Системный лаунчер не поддерживает закрепление иконок.</string>
     <string name="fps_counter">Счётчик FPS</string>
-    <string name="fps_counter_on">Показывается поверх игры</string>
-    <string name="fps_counter_off">Скрыт</string>
     <string name="focus_pause">Пауза при потере фокуса</string>
     <string name="focus_pause_hint">Ставит игру на паузу при шторке и скриншоте</string>
+    <string name="counter_off">Выключен</string>
+    <string name="counter_simple">Перетаскиваемый счётчик</string>
+    <string name="counter_panel">Панель производительности</string>
+    <string name="counter_both">Оба</string>
 </resources>

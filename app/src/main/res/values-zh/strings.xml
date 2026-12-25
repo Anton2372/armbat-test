@@ -199,8 +199,10 @@
     <string name="shortcut_title">主屏幕快捷方式</string>
     <string name="shortcut_unsupported">系统启动器不支持固定快捷方式。</string>
     <string name="fps_counter">帧率计数器</string>
-    <string name="fps_counter_on">显示在游戏画面上</string>
-    <string name="fps_counter_off">已隐藏</string>
     <string name="focus_pause">失去焦点时暂停</string>
     <string name="focus_pause_hint">下拉通知栏或截图时暂停游戏</string>
+    <string name="counter_off">关闭</string>
+    <string name="counter_simple">可拖动计数器</string>
+    <string name="counter_panel">性能面板</string>
+    <string name="counter_both">两者</string>
 </resources>

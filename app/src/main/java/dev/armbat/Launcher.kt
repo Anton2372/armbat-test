@@ -1257,6 +1257,13 @@ fun SettingsScreen(
     var refreshRateOpen by remember { mutableStateOf(false) }
     var imageModeOpen by remember { mutableStateOf(false) }
     var channelOpen by remember { mutableStateOf(false) }
+    var counterOpen by remember { mutableStateOf(false) }
+    val counterContext = LocalContext.current
+    var counter by remember {
+        mutableStateOf(
+            FpsOverlay.isEnabled(counterContext) to PerfOverlay.isEnabled(counterContext),
+        )
+    }
     val overlayShownCount = PerfOverlay.shown(LocalContext.current).size
 
     Box(Modifier.fillMaxSize()) {
@@ -1282,18 +1289,10 @@ fun SettingsScreen(
                     onToggle = { onStandalone(!standalone) },
                 )
                 HoloDivider()
-                val fpsContext = LocalContext.current
-                var fpsShown by remember { mutableStateOf(FpsOverlay.isEnabled(fpsContext)) }
-                ToggleRow(
+                SettingsRow(
                     title = stringResource(R.string.fps_counter),
-                    summary = stringResource(
-                        if (fpsShown) R.string.fps_counter_on else R.string.fps_counter_off,
-                    ),
-                    checked = fpsShown,
-                    onToggle = {
-                        fpsShown = !fpsShown
-                        FpsOverlay.setEnabled(fpsContext, fpsShown)
-                    },
+                    summary = stringResource(counterLabel(counter)),
+                    onClick = { counterOpen = true },
                 )
                 HoloDivider()
                 // The log is the only diagnostic channel there is, so how much
@@ -1451,6 +1450,26 @@ fun SettingsScreen(
             )
         }
 
+        if (counterOpen) {
+            ChoiceDialog(
+                title = stringResource(R.string.fps_counter),
+                options = listOf(
+                    false to false,
+                    true to false,
+                    false to true,
+                    true to true,
+                ).map { it to stringResource(counterLabel(it)) },
+                selected = counter,
+                onPick = {
+                    counterOpen = false
+                    counter = it
+                    FpsOverlay.setEnabled(counterContext, it.first)
+                    PerfOverlay.setEnabled(counterContext, it.second)
+                },
+                onDismiss = { counterOpen = false },
+            )
+        }
+
         if (touchSoundOpen) {
             ChoiceDialog(
                 title = stringResource(R.string.touch_sound),
@@ -1475,6 +1494,14 @@ fun SettingsScreen(
             )
         }
     }
+}
+
+/** Names a choice of (the draggable counter, the performance panel). */
+private fun counterLabel(choice: Pair<Boolean, Boolean>): Int = when {
+    choice.first && choice.second -> R.string.counter_both
+    choice.first -> R.string.counter_simple
+    choice.second -> R.string.counter_panel
+    else -> R.string.counter_off
 }
 
 /** Chooses which sections the performance overlay draws. */

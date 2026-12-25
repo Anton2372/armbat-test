@@ -207,8 +207,10 @@
     <string name="shortcut_title">Home screen shortcut</string>
     <string name="shortcut_unsupported">The system launcher does not support pinned shortcuts.</string>
     <string name="fps_counter">FPS counter</string>
-    <string name="fps_counter_on">Shown over the game</string>
-    <string name="fps_counter_off">Hidden</string>
     <string name="focus_pause">Pause on focus loss</string>
     <string name="focus_pause_hint">Pauses the game under the notification shade and screenshots</string>
+    <string name="counter_off">Off</string>
+    <string name="counter_simple">Draggable FPS counter</string>
+    <string name="counter_panel">Performance panel</string>
+    <string name="counter_both">Both</string>
 </resources>

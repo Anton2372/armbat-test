@@ -198,8 +198,10 @@
     <string name="shortcut_title">Acceso directo en la pantalla de inicio</string>
     <string name="shortcut_unsupported">El lanzador del sistema no admite accesos directos fijados.</string>
     <string name="fps_counter">Contador de FPS</string>
-    <string name="fps_counter_on">Se muestra sobre el juego</string>
-    <string name="fps_counter_off">Oculto</string>
     <string name="focus_pause">Pausar al perder el foco</string>
     <string name="focus_pause_hint">Pausa el juego con las notificaciones y capturas</string>
+    <string name="counter_off">Desactivado</string>
+    <string name="counter_simple">Contador arrastrable</string>
+    <string name="counter_panel">Panel de rendimiento</string>
+    <string name="counter_both">Ambos</string>
 </resources>

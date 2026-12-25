@@ -197,8 +197,10 @@
     <string name="shortcut_title">होम स्क्रीन शॉर्टकट</string>
     <string name="shortcut_unsupported">सिस्टम लॉन्चर पिन किए गए शॉर्टकट का समर्थन नहीं करता।</string>
     <string name="fps_counter">FPS काउंटर</string>
-    <string name="fps_counter_on">गेम के ऊपर दिखाया जाता है</string>
-    <string name="fps_counter_off">छिपा हुआ</string>
     <string name="focus_pause">फ़ोकस हटने पर रोकें</string>
     <string name="focus_pause_hint">नोटिफ़िकेशन और स्क्रीनशॉट के समय गेम रोकता है</string>
+    <string name="counter_off">बंद</string>
+    <string name="counter_simple">खींचा जा सकने वाला काउंटर</string>
+    <string name="counter_panel">परफ़ॉर्मेंस पैनल</string>
+    <string name="counter_both">दोनों</string>
 </resources>
