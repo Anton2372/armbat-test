@@ -2412,6 +2412,17 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
             call.Return(0);
             return;
         }
+        // The host's list names frame timestamps, whose entry points the guest
+        // cannot get. Unity's frame pacing believes the name and calls null.
+        std::string offered = text;
+        const std::string withheld = "EGL_ANDROID_get_frame_timestamps";
+        for (auto at = offered.find(withheld); at != std::string::npos;
+             at = offered.find(withheld)) {
+            const bool spaced = at + withheld.size() < offered.size() &&
+                                offered[at + withheld.size()] == ' ';
+            offered.erase(at, withheld.size() + (spaced ? 1 : 0));
+        }
+        text = offered.c_str();
         // The string lives in the host library, so it has to be copied where the
         // guest can reach it. Keep one cell per attribute: callers do hold on to
         // EGL_EXTENSIONS and the like.
