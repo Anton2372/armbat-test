@@ -39,6 +39,27 @@ object GuestPresent {
      */
     val presentedFrames = java.util.concurrent.atomic.AtomicInteger()
 
+    private val frameTimes = LongArray(512)
+    private var frameCount = 0L
+
+    @Synchronized
+    private fun noteFrame() {
+        presentedFrames.incrementAndGet()
+        val now = System.nanoTime()
+        // One frame can pass two of the hooks.
+        if (frameCount > 0 && now - frameTimes[((frameCount - 1) % 512).toInt()] < 2_000_000L) return
+        frameTimes[(frameCount % 512).toInt()] = now
+        frameCount++
+    }
+
+    /** When the latest frames were presented from Java, oldest first. */
+    @Synchronized
+    fun frameTimes(out: LongArray): Int {
+        val count = minOf(frameCount, frameTimes.size.toLong(), out.size.toLong()).toInt()
+        for (i in 0 until count) out[i] = frameTimes[((frameCount - count + i) % 512).toInt()]
+        return count
+    }
+
     @Volatile
     private var cachedUnityRenderMethod: java.lang.reflect.Method? = null
 
@@ -142,7 +163,7 @@ object GuestPresent {
     fun unityNativeRender(player: Any): Boolean {
         val result = invokeUnityNativeRender(player)
         if (result != false) {
-            presentedFrames.incrementAndGet()
+            noteFrame()
         }
         return (result as? Boolean) ?: true
     }
@@ -151,7 +172,7 @@ object GuestPresent {
     @JvmStatic
     fun unityNativeRenderVoid(player: Any) {
         invokeUnityNativeRender(player)
-        presentedFrames.incrementAndGet()
+        noteFrame()
     }
 
     private fun invokeUnityNativeRender(player: Any): Any? {
@@ -181,7 +202,7 @@ object GuestPresent {
         if (insideFrame.get() == true) {
             return true
         }
-        presentedFrames.incrementAndGet()
+        noteFrame()
         present()
         return egl.eglSwapBuffers(display, surface)
     }
@@ -192,7 +213,7 @@ object GuestPresent {
         if (insideFrame.get() == true) {
             return true
         }
-        presentedFrames.incrementAndGet()
+        noteFrame()
         present()
         return EGL14.eglSwapBuffers(display, surface)
     }
@@ -239,7 +260,7 @@ object GuestPresent {
             // The renderer has drawn and the framework has not swapped yet, which
             // is the one moment in a Java-owned EGL the frame is complete.
             present()
-            presentedFrames.incrementAndGet()
+            noteFrame()
         }
     }
 }

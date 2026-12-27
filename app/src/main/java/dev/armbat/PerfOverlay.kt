@@ -20,6 +20,9 @@ import android.util.TypedValue
 import android.view.Display
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowManager
+import android.view.Gravity
+import android.graphics.PixelFormat
 import java.io.File
 import java.util.Arrays
 import java.util.Locale
@@ -80,6 +83,21 @@ object PerfOverlay {
         prefs(context).edit().putBoolean("rgb", on).commit()
     }
 
+    fun flag(context: Context, key: String, default: Boolean): Boolean =
+        prefs(context).getBoolean(key, default)
+
+    fun setFlag(context: Context, key: String, on: Boolean) {
+        prefs(context).edit().putBoolean(key, on).commit()
+    }
+
+    fun number(context: Context, key: String, default: Int): Int =
+        prefs(context).getInt(key, default)
+
+    // Written by the game's process: a file of its own, so the library's cached
+    // copy of the settings cannot overwrite it.
+    fun position(context: Context) =
+        context.getSharedPreferences("armbat.overlay.position", Context.MODE_PRIVATE)
+
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }
@@ -106,6 +124,25 @@ class PerfOverlayView(
     private val rgbPeriod = 12_000L - PerfOverlay.rgbSpeed(context) * 110L
     private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var batteryDegrees: Float? = null
+    private val format = PerfOverlay.number(context, "format", 2)
+    private val valuesRight = PerfOverlay.flag(context, "values_right", false)
+    private val fpsColors = PerfOverlay.flag(context, "fps_colors", true)
+    private val rounded = PerfOverlay.flag(context, "rounded", true)
+    private val showAverage = PerfOverlay.flag(context, "average", true)
+    private val showTemperature = PerfOverlay.flag(context, "temperature", true)
+    private val draggable = PerfOverlay.flag(context, "drag", false)
+    private val interval = PerfOverlay.number(context, "interval", 400)
+    private val accent = PerfOverlay.number(context, "accent", 0xFF33B5E5.toInt())
+    private val sensors = Sensors(PerfOverlay.flag(context, "root", false), interval.toLong())
+    private var due = 0L
+    private var memoryPercent: Int? = null
+    private var memoryNumber: String? = null
+    private var batteryPercent: Int? = null
+    private var batteryCharge: String? = null
+    private var gpuBusy: Long? = null
+    private var gpuMhz: Long? = null
+    private val panel = android.graphics.RectF()
+    private var grip: View? = null
     private val density = resources.displayMetrics.density * scale
     private val scaledDensity = TypedValue.applyDimension(
         TypedValue.COMPLEX_UNIT_SP, 1f, resources.displayMetrics,
@@ -179,9 +216,6 @@ class PerfOverlayView(
     private var intervalCount = 0
 
     private var cpuText = "—"
-    private var ramText = "—"
-    private var gpuText = "—"
-    private var batteryText = "—"
     private var displayText = "—"
 
     private val ticker = object : Runnable {
@@ -204,6 +238,8 @@ class PerfOverlayView(
     }
 
     init {
+        accentPaint.color = accent
+        graphLinePaint.color = (accent and 0xFFFFFF) or (0xCC shl 24)
         setWillNotDraw(false)
         isClickable = false
         isFocusable = false
@@ -221,6 +257,8 @@ class PerfOverlayView(
         } else {
             handler.removeCallbacks(ticker)
             handler.removeCallbacks(shimmer)
+            sensors.stop()
+            removeGrip()
         }
     }
 
@@ -234,6 +272,8 @@ class PerfOverlayView(
         attached = false
         handler.removeCallbacks(ticker)
         handler.removeCallbacks(shimmer)
+        sensors.stop()
+        removeGrip()
         super.onDetachedFromWindow()
     }
 
@@ -241,6 +281,7 @@ class PerfOverlayView(
 
     private fun startTicker() {
         handler.removeCallbacks(ticker)
+        if (showTemperature || format != 0) sensors.start()
         ticker.run()
         if (rgb) {
             handler.removeCallbacks(shimmer)
@@ -249,19 +290,45 @@ class PerfOverlayView(
     }
 
     private fun sample() {
-        if (showFps || showFrameTime) sampleFrames()
+        val now = SystemClock.uptimeMillis()
+        val numbers = now >= due
+        if (numbers) due = now + interval - INTERVAL_MS / 2
+        if (showFps || showFrameTime || showAverage) {
+            // The graph moves on every tick, the numbers at the chosen pace.
+            val live = liveFps
+            val average = avgFps
+            val low = lowFps
+            val frame = frameMs
+            sampleFrames()
+            if (!numbers && live != null && liveFps != null) {
+                liveFps = live
+                avgFps = average
+                lowFps = low
+                frameMs = frame
+            }
+        }
+        if (!numbers) return
         if (showCpu) cpuSampler.sample()?.let { cpuText = it }
-        if (ticks % 5 == 0) {
+        if (ticks % 3 == 0) {
             if (showRam) sampleMemory()
             if (showBattery) sampleBattery()
             if (showDisplay) sampleDisplay()
         }
-        if (hasGpu) gpuReader.read()?.let { gpuText = it }
+        if (hasGpu) {
+            gpuReader.read()?.let {
+                gpuBusy = it.first
+                gpuMhz = it.second
+            }
+        }
         ticks++
     }
 
     private fun sampleFrames() {
-        val count = runCatching { GuestNatives.perfFrames(frameTimes) }.getOrDefault(0)
+        var count = runCatching { GuestNatives.perfFrames(frameTimes) }.getOrDefault(0)
+        // An engine that swaps around the container is only seen from Java.
+        if (count < 2 || System.nanoTime() - frameTimes[count - 1] > STALE_NS) {
+            count = GuestPresent.frameTimes(frameTimes)
+        }
         intervalCount = 0
         if (count < 2) {
             liveFps = null
@@ -328,24 +395,13 @@ class PerfOverlayView(
     }
 
     private fun sampleMemory() {
-        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        if (am == null) {
-            ramText = "—"
-            return
-        }
-        val pssKb = runCatching {
-            am.getProcessMemoryInfo(intArrayOf(Process.myPid())).firstOrNull()?.totalPss
-        }.getOrNull()
+        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
         val info = ActivityManager.MemoryInfo()
-        val gotInfo = runCatching { am.getMemoryInfo(info) }.isSuccess
-        val pssMb = pssKb?.takeIf { it > 0 }?.let { it / 1024 }
-        val avail = if (gotInfo && info.availMem > 0L) formatBytes(info.availMem) else null
-        ramText = when {
-            pssMb != null && avail != null -> "$pssMb MB / $avail free"
-            pssMb != null -> "$pssMb MB"
-            avail != null -> "$avail free"
-            else -> "—"
-        }
+        am.getMemoryInfo(info)
+        if (info.totalMem <= 0L) return
+        val used = info.totalMem - info.availMem
+        memoryPercent = (used * 100 / info.totalMem).toInt()
+        memoryNumber = "${formatBytes(used)} / ${formatBytes(info.totalMem)}"
     }
 
     private fun formatBytes(bytes: Long): String {
@@ -361,10 +417,7 @@ class PerfOverlayView(
         val intent = runCatching {
             appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         }.getOrNull()
-        if (intent == null) {
-            batteryText = "—"
-            return
-        }
+        if (intent == null) return
         val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
         val percent = if (level >= 0 && scale > 0) {
@@ -378,15 +431,11 @@ class PerfOverlayView(
             0
         }
         val temp = if (tempTenths != 0 && tempTenths in -200..1000) tempTenths / 10f else null
-        val text = buildString {
-            if (percent != null) append("$percent%")
-            if (temp != null) {
-                if (isNotEmpty()) append(' ')
-                append(String.format(Locale.US, "%.1f\u00B0C", temp))
-            }
-        }
         batteryDegrees = temp
-        batteryText = if (text.isEmpty()) "—" else text
+        batteryPercent = percent
+        val charge = appContext.getSystemService(BatteryManager::class.java)
+            ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER) ?: 0
+        batteryCharge = if (charge > 0) "${charge / 1000} ${word(R.string.panel_mah)}" else null
     }
 
     private fun sampleDisplay() {
@@ -406,7 +455,7 @@ class PerfOverlayView(
             hz = targetFps().roundToInt()
         }
         displayText = if (width > 0 && height > 0) {
-            "${width}x$height ${hz.coerceAtLeast(1)}Hz"
+            "${width}x$height ${hz.coerceAtLeast(1)} ${word(R.string.panel_hz)}"
         } else {
             "—"
         }
@@ -414,7 +463,40 @@ class PerfOverlayView(
 
     private fun targetFps(): Float = targetRate.coerceIn(1f, 240f)
 
+    private fun word(id: Int): String = context.getString(id)
+
+    /** Percent, the figure behind it, or both, as chosen. */
+    private fun pick(percent: String?, number: String?): String {
+        val chosen = when (format) {
+            0 -> listOfNotNull(percent ?: number)
+            1 -> listOfNotNull(number ?: percent)
+            else -> listOfNotNull(percent, number)
+        }
+        return if (chosen.isEmpty()) "—" else chosen.joinToString(" · ")
+    }
+
+    private fun clock(mhz: Long?): String? = mhz?.let {
+        if (it >= 1000) {
+            String.format(Locale.US, "%.2f %s", it / 1000f, word(R.string.panel_ghz))
+        } else {
+            "$it ${word(R.string.panel_mhz)}"
+        }
+    }
+
+    private class Line(val label: String, val value: String, val heat: String?, val color: Int)
+
+    private fun heat(label: String, value: String, degrees: Float?, warm: Float, hot: Float): Line {
+        if (!showTemperature || degrees == null) return Line(label, value, null, 0)
+        val color = when {
+            degrees < warm -> COLOR_GREEN
+            degrees < hot -> COLOR_ORANGE
+            else -> COLOR_RED
+        }
+        return Line(label, value, "${degrees.roundToInt()}°C", color)
+    }
+
     private fun fpsColor(fps: Float): Int {
+        if (!fpsColors) return COLOR_TEXT
         val target = targetFps()
         return when {
             fps >= target * 0.9f -> COLOR_GREEN
@@ -424,6 +506,7 @@ class PerfOverlayView(
     }
 
     private fun frameColor(ms: Float): Int {
+        if (!fpsColors) return accent
         val targetMs = 1000f / targetFps()
         return when {
             ms <= targetMs / 0.9f -> COLOR_GREEN
@@ -437,21 +520,45 @@ class PerfOverlayView(
         val viewHeight = height.toFloat()
         if (viewWidth <= 0f || viewHeight <= 0f) return
 
-        val rows = ArrayList<Pair<String, String>>(5)
-        if (showCpu) rows.add("CPU" to cpuText)
-        if (showRam) rows.add("RAM" to ramText)
-        if (hasGpu) rows.add("GPU" to gpuText)
-        if (showBattery) rows.add("BAT" to batteryText)
-        if (showDisplay) rows.add("DISP" to displayText)
+        val rows = ArrayList<Line>(6)
+        if (showAverage && !showFps) {
+            val average = avgFps?.let { String.format(Locale.US, "%.1f", it) } ?: "—"
+            rows.add(Line(word(R.string.panel_average), average, null, 0))
+        }
+        if (showCpu) {
+            val value = pick(cpuText.takeIf { it != "—" }, clock(sensors.cpuMhz))
+            rows.add(heat(word(R.string.panel_cpu), value, sensors.cpuDegrees, 65f, 80f))
+        }
+        if (showRam) rows.add(Line(word(R.string.panel_ram), pick(memoryPercent?.let { "$it%" }, memoryNumber), null, 0))
+        if (hasGpu) {
+            val value = pick(gpuBusy?.let { "$it%" }, clock(gpuMhz))
+            rows.add(heat(word(R.string.panel_gpu), value, sensors.gpuDegrees, 65f, 80f))
+        }
+        if (showBattery) {
+            val value = pick(batteryPercent?.let { "$it%" }, batteryCharge)
+            rows.add(heat(word(R.string.panel_battery), value, batteryDegrees, 40f, 45f))
+        }
+        if (showDisplay) rows.add(Line(word(R.string.panel_display), displayText, null, 0))
         if (!showDevice && !showFps && !showFrameTime && rows.isEmpty()) return
 
         val target = targetFps()
         val targetMs = 1000f / target
-        val left = dp(6f)
-        val top = dp(6f)
-        val panelWidth = min(viewWidth - left * 2f, dp(182f))
-        if (panelWidth <= 0f) return
         val padding = dp(5f)
+        val gap = dp(6f)
+        var labelWidth = 0f
+        if (showFrameTime) labelWidth = labelPaint.measureText(word(R.string.panel_frame))
+        for (row in rows) labelWidth = max(labelWidth, labelPaint.measureText(row.label))
+        var wanted = dp(182f)
+        for (row in rows) {
+            val length = valuePaint.measureText(row.value) +
+                (row.heat?.let { gap + valuePaint.measureText(it) } ?: 0f)
+            wanted = max(wanted, padding * 2f + labelWidth + dp(4f) + length)
+        }
+        val panelWidth = min(viewWidth, wanted)
+        val position = PerfOverlay.position(context)
+        val left = position.getFloat("x", dp(6f)).coerceIn(0f, max(0f, viewWidth - panelWidth))
+        val top = position.getFloat("y", dp(6f)).coerceIn(0f, max(0f, viewHeight - dp(40f)))
+        if (panelWidth <= 0f) return
         val innerLeft = left + padding
         val innerRight = left + panelWidth - padding
         val innerWidth = innerRight - innerLeft
@@ -471,8 +578,11 @@ class PerfOverlayView(
         val bottom = rowsTop + rows.size * rowHeight + padding
         if (backgroundAlpha > 0) {
             backgroundPaint.color = backgroundAlpha shl 24
-            canvas.drawRoundRect(left, top, left + panelWidth, bottom, dp(12f), dp(12f), backgroundPaint)
+            val corner = if (rounded) dp(12f) else 0f
+            canvas.drawRoundRect(left, top, left + panelWidth, bottom, corner, corner, backgroundPaint)
         }
+        panel.set(left, top, left + panelWidth, bottom)
+        if (draggable) post { placeGrip() }
         // Everything above the background fades together.
         canvas.saveLayerAlpha(left, top, left + panelWidth, bottom + padding, textAlpha)
         if (showDevice) {
@@ -494,40 +604,39 @@ class PerfOverlayView(
             val rightPaint = Paint(valuePaint)
             var rightBaseline = headerTop - valuePaint.fontMetrics.top
             val avg = avgFps
-            drawPair(
-                canvas, innerRight, rightBaseline, "AVG",
-                avg?.let { String.format(Locale.US, "%.1f", it) } ?: "—",
-                if (avg != null) rightPaint else dimValuePaint,
-            )
-            rightBaseline += rightLineHeight
+            if (showAverage) {
+                drawPair(
+                    canvas, innerRight, rightBaseline, word(R.string.panel_average),
+                    avg?.let { String.format(Locale.US, "%.1f", it) } ?: "—",
+                    if (avg != null) rightPaint else dimValuePaint,
+                )
+                rightBaseline += rightLineHeight
+            }
             val low = lowFps
             drawPair(
-                canvas, innerRight, rightBaseline, "1% LOW",
+                canvas, innerRight, rightBaseline, word(R.string.panel_low),
                 low?.let { String.format(Locale.US, "%.1f", it) } ?: "—",
                 if (low != null) rightPaint else dimValuePaint,
             )
         }
 
-        var labelWidth = 0f
-        if (showFrameTime) labelWidth = labelPaint.measureText("FRAME")
-        for ((label, _) in rows) labelWidth = max(labelWidth, labelPaint.measureText(label))
         val valueX = innerLeft + labelWidth + dp(4f)
 
         if (showFrameTime) {
             val bodyBaseline = bodyTop - valuePaint.fontMetrics.top
-            canvas.drawText("FRAME", innerLeft, bodyBaseline, labelPaint)
+            canvas.drawText(word(R.string.panel_frame), innerLeft, bodyBaseline, labelPaint)
             val currentMs = frameMs
             if (currentMs != null) {
                 statusPaint.color = frameColor(currentMs)
                 canvas.drawText(
-                    String.format(Locale.US, "%.1f ms", currentMs),
+                    String.format(Locale.US, "%.1f ", currentMs) + word(R.string.panel_ms),
                     valueX, bodyBaseline, statusPaint,
                 )
             } else {
                 canvas.drawText("—", valueX, bodyBaseline, dimValuePaint)
             }
             drawPair(
-                canvas, innerRight, bodyBaseline, "TARGET",
+                canvas, innerRight, bodyBaseline, word(R.string.panel_target),
                 target.roundToInt().toString(), valuePaint,
             )
 
@@ -559,27 +668,90 @@ class PerfOverlayView(
 
         var rowTop = rowsTop
         val metricsTop = valuePaint.fontMetrics.top
-        for ((label, value) in rows) {
+        for (row in rows) {
             val baseline = rowTop - metricsTop
-            canvas.drawText(label, innerLeft, baseline, labelPaint)
-            val empty = value == "—"
-            val warmth = batteryDegrees.takeIf { label == "BAT" }
-            val heat = warmth?.let { String.format(Locale.US, "%.1f\u00B0C", it) }
-            if (warmth != null && heat != null && value.endsWith(heat)) {
-                val head = value.removeSuffix(heat)
-                canvas.drawText(head, valueX, baseline, valuePaint)
-                statusPaint.color = when {
-                    warmth < 40f -> COLOR_GREEN
-                    warmth < 45f -> COLOR_ORANGE
-                    else -> COLOR_RED
-                }
-                canvas.drawText(heat, valueX + valuePaint.measureText(head), baseline, statusPaint)
-            } else {
-                canvas.drawText(value, valueX, baseline, if (empty) dimValuePaint else valuePaint)
+            canvas.drawText(row.label, innerLeft, baseline, labelPaint)
+            val length = valuePaint.measureText(row.value) +
+                (row.heat?.let { gap + valuePaint.measureText(it) } ?: 0f)
+            val start = if (valuesRight) innerRight - length else valueX
+            canvas.drawText(row.value, start, baseline, if (row.value == "—") dimValuePaint else valuePaint)
+            if (row.heat != null) {
+                statusPaint.color = row.color
+                canvas.drawText(row.heat, start + valuePaint.measureText(row.value) + gap, baseline, statusPaint)
             }
             rowTop += rowHeight
         }
         canvas.restore()
+    }
+
+    /** A window the size of the panel that takes the drag; the panel's own takes none. */
+    private fun placeGrip() {
+        if (!active || !attached || visibility != VISIBLE) return
+        val manager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        val token = applicationWindowToken ?: return
+        val x = panel.left.toInt()
+        val y = panel.top.toInt()
+        val w = panel.width().toInt()
+        val h = panel.height().toInt()
+        grip?.let {
+            val params = it.layoutParams as WindowManager.LayoutParams
+            if (params.x != x || params.y != y || params.width != w || params.height != h) {
+                params.x = x
+                params.y = y
+                params.width = w
+                params.height = h
+                runCatching { manager.updateViewLayout(it, params) }
+            }
+            return
+        }
+        val params = WindowManager.LayoutParams(
+            w,
+            h,
+            WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        )
+        params.token = token
+        params.gravity = Gravity.TOP or Gravity.START
+        params.x = x
+        params.y = y
+        if (Build.VERSION.SDK_INT >= 30) {
+            params.fitInsetsTypes = 0
+            params.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        }
+        val view = View(context)
+        var startX = 0f
+        var startY = 0f
+        var downX = 0f
+        var downY = 0f
+        view.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = panel.left
+                    startY = panel.top
+                    downX = event.rawX
+                    downY = event.rawY
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    PerfOverlay.position(context).edit()
+                        .putFloat("x", startX + event.rawX - downX)
+                        .putFloat("y", startY + event.rawY - downY)
+                        .apply()
+                    invalidate()
+                }
+            }
+            true
+        }
+        runCatching { manager.addView(view, params) }.onSuccess { grip = view }
+    }
+
+    private fun removeGrip() {
+        val view = grip ?: return
+        grip = null
+        val manager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        runCatching { manager?.removeViewImmediate(view) }
     }
 
     private fun processor(): String {
@@ -667,6 +839,110 @@ class PerfOverlayView(
         }.getOrNull()
     }
 
+    /**
+     * The processor's clock and the temperatures, read on a thread of their own.
+     * Where the system hides them from apps, root reads them if that was allowed.
+     */
+    private class Sensors(private val root: Boolean, private val pause: Long) {
+        @Volatile var cpuMhz: Long? = null
+        @Volatile var cpuDegrees: Float? = null
+        @Volatile var gpuDegrees: Float? = null
+
+        @Volatile private var worker: Thread? = null
+
+        fun start() {
+            if (worker != null) return
+            val next = Thread({ run() }, "perf-sensors")
+            next.isDaemon = true
+            worker = next
+            next.start()
+        }
+
+        fun stop() {
+            worker?.interrupt()
+            worker = null
+        }
+
+        private fun run() {
+            val self = Thread.currentThread()
+            var shell: java.lang.Process? = null
+            try {
+                var cpu = directZones("cpu")
+                var gpu = directZones("gpu")
+                var output: java.io.BufferedReader? = null
+                var input: java.io.OutputStream? = null
+                fun ask(command: String): List<String> {
+                    val to = input ?: return emptyList()
+                    val from = output ?: return emptyList()
+                    to.write("$command; echo __END__\n".toByteArray())
+                    to.flush()
+                    val lines = ArrayList<String>()
+                    while (true) {
+                        val line = from.readLine() ?: return emptyList()
+                        if (line.endsWith("__END__")) return lines
+                        lines.add(line.trim())
+                    }
+                }
+                var rootCpu = emptyList<String>()
+                var rootGpu = emptyList<String>()
+                if (root && (cpu.isEmpty() || gpu.isEmpty())) {
+                    val started = ProcessBuilder("su").redirectErrorStream(true).start()
+                    shell = started
+                    input = started.outputStream
+                    output = started.inputStream.bufferedReader()
+                    val zones = ask(
+                        "for z in /sys/class/thermal/thermal_zone*; do " +
+                            "echo \"\$(cat \$z/type) \$z/temp\"; done 2>/dev/null",
+                    ).map { it.split(' ') }.filter { it.size == 2 }
+                    rootCpu = zones.filter { it[0].contains("cpu", true) }.map { it[1] }
+                    rootGpu = zones.filter { it[0].contains("gpu", true) }.map { it[1] }
+                }
+                val clocks = (0 until 16).map { File("/sys/devices/system/cpu/cpu$it/cpufreq/scaling_cur_freq") }
+                while (worker === self) {
+                    cpuMhz = clocks.mapNotNull { read(it) }.maxOrNull()?.let { it / 1000 }
+                    cpuDegrees = if (cpu.isNotEmpty()) {
+                        hottest(cpu.mapNotNull { read(it)?.toFloat() })
+                    } else if (rootCpu.isNotEmpty()) {
+                        hottest(ask("cat ${rootCpu.joinToString(" ")} 2>/dev/null").mapNotNull { it.toFloatOrNull() })
+                    } else {
+                        null
+                    }
+                    gpuDegrees = if (gpu.isNotEmpty()) {
+                        hottest(gpu.mapNotNull { read(it)?.toFloat() })
+                    } else if (rootGpu.isNotEmpty()) {
+                        hottest(ask("cat ${rootGpu.joinToString(" ")} 2>/dev/null").mapNotNull { it.toFloatOrNull() })
+                    } else {
+                        null
+                    }
+                    Thread.sleep(max(pause, 500L))
+                }
+            } catch (_: InterruptedException) {
+                // The panel was hidden.
+            } catch (_: Exception) {
+                // No root, or a sensor that went away: the rows do without.
+            } finally {
+                runCatching { shell?.destroy() }
+            }
+        }
+
+        private fun directZones(name: String): List<File> = runCatching {
+            File("/sys/class/thermal").listFiles().orEmpty()
+                .filter { it.name.startsWith("thermal_zone") }
+                .filter { zone -> runCatching { File(zone, "type").readText() }.getOrDefault("").contains(name, true) }
+                .map { File(it, "temp") }
+                .filter { read(it) != null }
+        }.getOrDefault(emptyList())
+
+        private fun read(file: File): Long? =
+            runCatching { file.readText().trim().toLong() }.getOrNull()
+
+        // Most drivers count thousandths of a degree.
+        private fun hottest(values: List<Float>): Float? = values
+            .map { if (it > 1000f) it / 1000f else it }
+            .filter { it > 0f && it < 150f }
+            .maxOrNull()
+    }
+
     private class GpuReader {
         private val busyPaths = listOf(
             "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage",
@@ -717,7 +993,7 @@ class PerfOverlayView(
             }
         }
 
-        fun read(): String? {
+        fun read(): Pair<Long?, Long?>? {
             val busy = busyPath?.let { readNumber(it) }?.coerceIn(0L, 100L)
             val rawFreq = freqPath?.let { readNumber(it) }
             val freqMhz = rawFreq?.let {
@@ -728,13 +1004,7 @@ class PerfOverlayView(
                 }
             }
             if (busy == null && freqMhz == null) return null
-            return buildString {
-                if (busy != null) append("$busy%")
-                if (freqMhz != null) {
-                    if (isNotEmpty()) append(" / ")
-                    append("$freqMhz MHz")
-                }
-            }
+            return busy to freqMhz
         }
 
         private fun readNumber(path: String): Long? = runCatching {

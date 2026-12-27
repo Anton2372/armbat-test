@@ -1623,6 +1623,36 @@ private fun OverlayLook() {
     val context = LocalContext.current
     var rgb by remember { mutableStateOf(PerfOverlay.rgb(context)) }
     SectionLabel(stringResource(R.string.overlay_look))
+    FlagRow("average", true, R.string.overlay_average, R.string.overlay_average_summary)
+    FlagRow("temperature", true, R.string.overlay_temperature, R.string.overlay_temperature_summary)
+    FlagRow("root", false, R.string.overlay_root, R.string.overlay_root_summary)
+    CycleRow(
+        "format", 2, stringResource(R.string.overlay_format),
+        listOf(
+            0 to stringResource(R.string.overlay_format_percent),
+            1 to stringResource(R.string.overlay_format_number),
+            2 to stringResource(R.string.overlay_format_both),
+        ),
+    )
+    FlagRow("values_right", false, R.string.overlay_right, R.string.overlay_right_summary)
+    FlagRow("fps_colors", true, R.string.overlay_fps_colors, R.string.overlay_fps_colors_summary)
+    FlagRow("rounded", true, R.string.overlay_rounded, R.string.overlay_rounded_summary)
+    CycleRow(
+        "accent", 0xFF33B5E5.toInt(), stringResource(R.string.overlay_accent),
+        listOf(
+            0xFF33B5E5.toInt() to stringResource(R.string.overlay_accent_blue),
+            0xFF7CF5C4.toInt() to stringResource(R.string.overlay_accent_mint),
+            0xFFC39BFF.toInt() to stringResource(R.string.overlay_accent_violet),
+            0xFFFFFFFF.toInt() to stringResource(R.string.overlay_accent_white),
+        ),
+    )
+    CycleRow(
+        "interval", 400, stringResource(R.string.overlay_interval),
+        listOf(200, 400, 600, 1000, 1500, 2000).map {
+            it to "${it / 1000f} ${stringResource(R.string.overlay_seconds)}"
+        },
+    )
+    FlagRow("drag", false, R.string.overlay_drag, R.string.overlay_drag_summary)
     PercentRow(stringResource(R.string.overlay_size), PerfOverlay.size(context), 50, 200) {
         PerfOverlay.setNumber(context, "size", it)
     }
@@ -1645,6 +1675,42 @@ private fun OverlayLook() {
         PercentRow(stringResource(R.string.overlay_rgb_speed), PerfOverlay.rgbSpeed(context), 0, 100) {
             PerfOverlay.setNumber(context, "rgb_speed", it)
         }
+    }
+}
+
+@Composable
+private fun FlagRow(key: String, default: Boolean, @StringRes title: Int, @StringRes summary: Int) {
+    val context = LocalContext.current
+    var on by remember(key) { mutableStateOf(PerfOverlay.flag(context, key, default)) }
+    ToggleRow(
+        title = stringResource(title),
+        summary = stringResource(summary),
+        checked = on,
+        onToggle = {
+            on = !on
+            PerfOverlay.setFlag(context, key, on)
+        },
+    )
+}
+
+/** A row that steps to the next choice on a tap. */
+@Composable
+private fun CycleRow(key: String, default: Int, title: String, options: List<Pair<Int, String>>) {
+    val context = LocalContext.current
+    var chosen by remember(key) { mutableStateOf(PerfOverlay.number(context, key, default)) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .kitKatClickable(onClick = {
+                val next = options[(options.indexOfFirst { it.first == chosen } + 1) % options.size]
+                chosen = next.first
+                PerfOverlay.setNumber(context, key, chosen)
+            })
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Text(title, color = HoloText, fontSize = 16.sp)
+        Spacer(Modifier.height(3.dp))
+        Text(options.firstOrNull { it.first == chosen }?.second.orEmpty(), color = HoloDim, fontSize = 13.sp)
     }
 }
 
