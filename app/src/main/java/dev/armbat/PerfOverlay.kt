@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Canvas
+import android.os.SystemClock
+import android.os.Build
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Region
 import android.graphics.Typeface
@@ -30,6 +33,7 @@ object PerfOverlay {
 
     /** Optional overlay sections; each one can be hidden independently. */
     enum class Part(val key: String) {
+        Device("device"),
         Fps("fps"),
         FrameTime("frame_time"),
         Cpu("cpu"),
@@ -61,6 +65,21 @@ object PerfOverlay {
         if (on) offMarker(context).delete() else offMarker(context).createNewFile()
     }
 
+    /** How the panel looks; percentages but for [rgb]. */
+    fun size(context: Context): Int = prefs(context).getInt("size", 100)
+    fun background(context: Context): Int = prefs(context).getInt("background", 0)
+    fun textOpacity(context: Context): Int = prefs(context).getInt("text_opacity", 100)
+    fun rgbSpeed(context: Context): Int = prefs(context).getInt("rgb_speed", 50)
+    fun rgb(context: Context): Boolean = prefs(context).getBoolean("rgb", false)
+
+    fun setNumber(context: Context, key: String, value: Int) {
+        prefs(context).edit().putInt(key, value).commit()
+    }
+
+    fun setRgb(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("rgb", on).commit()
+    }
+
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }
@@ -78,10 +97,19 @@ class PerfOverlayView(
     private var showGpu = PerfOverlay.Part.Gpu in parts
     private var showBattery = PerfOverlay.Part.Battery in parts
     private var showDisplay = PerfOverlay.Part.Display in parts
-    private val density = resources.displayMetrics.density
+    private var showDevice = PerfOverlay.Part.Device in parts
+    private val scale = PerfOverlay.size(context) / 100f
+    private val backgroundAlpha = PerfOverlay.background(context) * 255 / 100
+    private val textAlpha = PerfOverlay.textOpacity(context) * 255 / 100
+    private val rgb = PerfOverlay.rgb(context)
+    // One turn of the colours takes from 12 seconds down to 1.
+    private val rgbPeriod = 12_000L - PerfOverlay.rgbSpeed(context) * 110L
+    private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var batteryDegrees: Float? = null
+    private val density = resources.displayMetrics.density * scale
     private val scaledDensity = TypedValue.applyDimension(
         TypedValue.COMPLEX_UNIT_SP, 1f, resources.displayMetrics,
-    )
+    ) * scale
     private val labelSize = 9f * scaledDensity
     private val valueSize = 9.5f * scaledDensity
     private val rightLineHeight = labelSize * 1.35f
@@ -150,11 +178,11 @@ class PerfOverlayView(
     private var frameMs: Float? = null
     private var intervalCount = 0
 
-    private var cpuText = "--"
-    private var ramText = "--"
-    private var gpuText = "--"
-    private var batteryText = "--"
-    private var displayText = "--"
+    private var cpuText = "—"
+    private var ramText = "—"
+    private var gpuText = "—"
+    private var batteryText = "—"
+    private var displayText = "—"
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -162,6 +190,16 @@ class PerfOverlayView(
             sample()
             invalidate()
             handler.postDelayed(this, INTERVAL_MS)
+        }
+    }
+
+    private val shimmer = object : Runnable {
+        override fun run() {
+            if (!active || !attached) return
+            val hue = (SystemClock.uptimeMillis() % rgbPeriod) * 360f / rgbPeriod
+            accentPaint.color = Color.HSVToColor(floatArrayOf(hue, 0.85f, 1f))
+            invalidate()
+            handler.postDelayed(this, 50L)
         }
     }
 
@@ -182,6 +220,7 @@ class PerfOverlayView(
             startTicker()
         } else {
             handler.removeCallbacks(ticker)
+            handler.removeCallbacks(shimmer)
         }
     }
 
@@ -194,6 +233,7 @@ class PerfOverlayView(
     override fun onDetachedFromWindow() {
         attached = false
         handler.removeCallbacks(ticker)
+        handler.removeCallbacks(shimmer)
         super.onDetachedFromWindow()
     }
 
@@ -202,6 +242,10 @@ class PerfOverlayView(
     private fun startTicker() {
         handler.removeCallbacks(ticker)
         ticker.run()
+        if (rgb) {
+            handler.removeCallbacks(shimmer)
+            shimmer.run()
+        }
     }
 
     private fun sample() {
@@ -286,7 +330,7 @@ class PerfOverlayView(
     private fun sampleMemory() {
         val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         if (am == null) {
-            ramText = "--"
+            ramText = "—"
             return
         }
         val pssKb = runCatching {
@@ -300,7 +344,7 @@ class PerfOverlayView(
             pssMb != null && avail != null -> "$pssMb MB / $avail free"
             pssMb != null -> "$pssMb MB"
             avail != null -> "$avail free"
-            else -> "--"
+            else -> "—"
         }
     }
 
@@ -318,7 +362,7 @@ class PerfOverlayView(
             appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         }.getOrNull()
         if (intent == null) {
-            batteryText = "--"
+            batteryText = "—"
             return
         }
         val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
@@ -341,7 +385,8 @@ class PerfOverlayView(
                 append(String.format(Locale.US, "%.1f\u00B0C", temp))
             }
         }
-        batteryText = if (text.isEmpty()) "--" else text
+        batteryDegrees = temp
+        batteryText = if (text.isEmpty()) "—" else text
     }
 
     private fun sampleDisplay() {
@@ -363,7 +408,7 @@ class PerfOverlayView(
         displayText = if (width > 0 && height > 0) {
             "${width}x$height ${hz.coerceAtLeast(1)}Hz"
         } else {
-            "--"
+            "—"
         }
     }
 
@@ -398,7 +443,7 @@ class PerfOverlayView(
         if (hasGpu) rows.add("GPU" to gpuText)
         if (showBattery) rows.add("BAT" to batteryText)
         if (showDisplay) rows.add("DISP" to displayText)
-        if (!showFps && !showFrameTime && rows.isEmpty()) return
+        if (!showDevice && !showFps && !showFrameTime && rows.isEmpty()) return
 
         val target = targetFps()
         val targetMs = 1000f / target
@@ -415,19 +460,32 @@ class PerfOverlayView(
         val bigHeight = bigPaint.fontMetrics.bottom - bigPaint.fontMetrics.top
         val headerHeight = if (showFps) max(bigHeight, rightLineHeight * 2f) else 0f
         val accentHeight = dp(1.5f)
-        val headerTop = top + padding
+        val deviceTop = top + padding
+        val headerTop = deviceTop + if (showDevice) rowHeight * 2f else 0f
         val accentTop = headerTop + headerHeight
         val bodyTop = accentTop + accentHeight + dp(3f)
         val graphHeight = GRAPH_HEIGHT_DP * density
         val graphTop = if (showFrameTime) bodyTop + rowHeight + dp(1f) else bodyTop
         val graphBottom = graphTop + graphHeight
         val rowsTop = if (showFrameTime) graphBottom + dp(3f) else bodyTop
+        val bottom = rowsTop + rows.size * rowHeight + padding
+        if (backgroundAlpha > 0) {
+            backgroundPaint.color = backgroundAlpha shl 24
+            canvas.drawRoundRect(left, top, left + panelWidth, bottom, dp(12f), dp(12f), backgroundPaint)
+        }
+        // Everything above the background fades together.
+        canvas.saveLayerAlpha(left, top, left + panelWidth, bottom + padding, textAlpha)
+        if (showDevice) {
+            val baseline = deviceTop - valuePaint.fontMetrics.top
+            canvas.drawText(Build.MODEL, innerLeft, baseline, valuePaint)
+            canvas.drawText(processor(), innerLeft, baseline + rowHeight, labelPaint)
+        }
         canvas.drawRect(left, accentTop, left + panelWidth, accentTop + accentHeight, accentPaint)
 
         if (showFps) {
             val bigBaseline = headerTop - bigPaint.fontMetrics.top
             val live = liveFps
-            val fpsText = live?.let { String.format(Locale.US, "%.0f", it) } ?: "--"
+            val fpsText = live?.let { String.format(Locale.US, "%.0f", it) } ?: "—"
             bigPaint.color = live?.let { fpsColor(it) } ?: COLOR_DIM
             canvas.drawText(fpsText, innerLeft, bigBaseline, bigPaint)
             val unitX = innerLeft + bigPaint.measureText(fpsText) + dp(4f)
@@ -438,14 +496,14 @@ class PerfOverlayView(
             val avg = avgFps
             drawPair(
                 canvas, innerRight, rightBaseline, "AVG",
-                avg?.let { String.format(Locale.US, "%.1f", it) } ?: "--",
+                avg?.let { String.format(Locale.US, "%.1f", it) } ?: "—",
                 if (avg != null) rightPaint else dimValuePaint,
             )
             rightBaseline += rightLineHeight
             val low = lowFps
             drawPair(
                 canvas, innerRight, rightBaseline, "1% LOW",
-                low?.let { String.format(Locale.US, "%.1f", it) } ?: "--",
+                low?.let { String.format(Locale.US, "%.1f", it) } ?: "—",
                 if (low != null) rightPaint else dimValuePaint,
             )
         }
@@ -466,7 +524,7 @@ class PerfOverlayView(
                     valueX, bodyBaseline, statusPaint,
                 )
             } else {
-                canvas.drawText("--", valueX, bodyBaseline, dimValuePaint)
+                canvas.drawText("—", valueX, bodyBaseline, dimValuePaint)
             }
             drawPair(
                 canvas, innerRight, bodyBaseline, "TARGET",
@@ -504,10 +562,32 @@ class PerfOverlayView(
         for ((label, value) in rows) {
             val baseline = rowTop - metricsTop
             canvas.drawText(label, innerLeft, baseline, labelPaint)
-            val empty = value == "--"
-            canvas.drawText(value, valueX, baseline, if (empty) dimValuePaint else valuePaint)
+            val empty = value == "—"
+            val warmth = batteryDegrees.takeIf { label == "BAT" }
+            val heat = warmth?.let { String.format(Locale.US, "%.1f\u00B0C", it) }
+            if (warmth != null && heat != null && value.endsWith(heat)) {
+                val head = value.removeSuffix(heat)
+                canvas.drawText(head, valueX, baseline, valuePaint)
+                statusPaint.color = when {
+                    warmth < 40f -> COLOR_GREEN
+                    warmth < 45f -> COLOR_ORANGE
+                    else -> COLOR_RED
+                }
+                canvas.drawText(heat, valueX + valuePaint.measureText(head), baseline, statusPaint)
+            } else {
+                canvas.drawText(value, valueX, baseline, if (empty) dimValuePaint else valuePaint)
+            }
             rowTop += rowHeight
         }
+        canvas.restore()
+    }
+
+    private fun processor(): String {
+        if (Build.VERSION.SDK_INT >= 31 && Build.SOC_MODEL != Build.UNKNOWN) {
+            val maker = Build.SOC_MANUFACTURER.takeIf { it != Build.UNKNOWN }.orEmpty()
+            return "$maker ${Build.SOC_MODEL}".trim()
+        }
+        return Build.HARDWARE
     }
 
     private fun drawPair(

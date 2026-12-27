@@ -249,4 +249,13 @@
     <string name="microg_consent_title">microG डाउनलोड करें?</string>
     <string name="microg_consent_text">Armbat HTTPS के ज़रिए github.com/microg/GmsCore से लगभग %1$s के GmsCore और FakeStore (रिलीज़ %2$s) डाउनलोड करेगा, उनके पिन किए गए SHA-256 हैश की जाँच करेगा और उन्हें कंटेनर में निजी रूप से संग्रहीत करेगा। दोनों Apache License 2.0 के अंतर्गत ओपन-सोर्स हैं।</string>
     <string name="download_channel_name">डाउनलोड</string>
+    <string name="overlay_device">फ़ोन और चिप</string>
+    <string name="overlay_device_summary">फ़ोन का मॉडल और प्रोसेसर</string>
+    <string name="overlay_look">रूप</string>
+    <string name="overlay_size">आकार</string>
+    <string name="overlay_background">पृष्ठभूमि अपारदर्शिता</string>
+    <string name="overlay_text_opacity">टेक्स्ट अपारदर्शिता</string>
+    <string name="overlay_rgb">RGB लाइन</string>
+    <string name="overlay_rgb_summary">FPS के नीचे की लाइन रंग बदलती है</string>
+    <string name="overlay_rgb_speed">RGB गति</string>
 </resources>

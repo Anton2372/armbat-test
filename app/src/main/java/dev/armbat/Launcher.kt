@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -1565,6 +1566,12 @@ fun OverlaySettingsScreen(onBack: () -> Unit) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             SectionLabel(stringResource(R.string.overlay_section_label))
             OverlayToggle(
+                part = PerfOverlay.Part.Device,
+                title = stringResource(R.string.overlay_device),
+                summary = stringResource(R.string.overlay_device_summary),
+            )
+            HoloDivider()
+            OverlayToggle(
                 part = PerfOverlay.Part.Fps,
                 title = stringResource(R.string.overlay_fps),
                 summary = stringResource(R.string.overlay_fps_summary),
@@ -1605,7 +1612,53 @@ fun OverlaySettingsScreen(onBack: () -> Unit) {
                 title = stringResource(R.string.overlay_display),
                 summary = stringResource(R.string.overlay_display_summary),
             )
+            OverlayLook()
         }
+    }
+}
+
+/** Size, opacity and the colour of the line under the frame rate. */
+@Composable
+private fun OverlayLook() {
+    val context = LocalContext.current
+    var rgb by remember { mutableStateOf(PerfOverlay.rgb(context)) }
+    SectionLabel(stringResource(R.string.overlay_look))
+    PercentRow(stringResource(R.string.overlay_size), PerfOverlay.size(context), 50, 200) {
+        PerfOverlay.setNumber(context, "size", it)
+    }
+    PercentRow(stringResource(R.string.overlay_background), PerfOverlay.background(context), 0, 100) {
+        PerfOverlay.setNumber(context, "background", it)
+    }
+    PercentRow(stringResource(R.string.overlay_text_opacity), PerfOverlay.textOpacity(context), 10, 100) {
+        PerfOverlay.setNumber(context, "text_opacity", it)
+    }
+    ToggleRow(
+        title = stringResource(R.string.overlay_rgb),
+        summary = stringResource(R.string.overlay_rgb_summary),
+        checked = rgb,
+        onToggle = {
+            rgb = !rgb
+            PerfOverlay.setRgb(context, rgb)
+        },
+    )
+    if (rgb) {
+        PercentRow(stringResource(R.string.overlay_rgb_speed), PerfOverlay.rgbSpeed(context), 0, 100) {
+            PerfOverlay.setNumber(context, "rgb_speed", it)
+        }
+    }
+}
+
+@Composable
+private fun PercentRow(title: String, initial: Int, lowest: Int, highest: Int, onPick: (Int) -> Unit) {
+    var value by remember { mutableStateOf(initial.toFloat()) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text("$title: ${value.toInt()}%", color = HoloText, fontSize = 16.sp)
+        Slider(
+            value = value,
+            onValueChange = { value = it },
+            onValueChangeFinished = { onPick(value.toInt()) },
+            valueRange = lowest.toFloat()..highest.toFloat(),
+        )
     }
 }
 

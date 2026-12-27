@@ -252,4 +252,13 @@
     <string name="microg_consent_title">下载 microG？</string>
     <string name="microg_consent_text">Armbat 将通过 HTTPS 从 github.com/microg/GmsCore 下载约 %1$s 的 GmsCore 和 FakeStore（版本 %2$s），校验固定的 SHA-256 哈希，并将其私密存储在容器中。两者均为 Apache License 2.0 开源软件。</string>
     <string name="download_channel_name">下载</string>
+    <string name="overlay_device">手机与芯片</string>
+    <string name="overlay_device_summary">手机型号和处理器</string>
+    <string name="overlay_look">外观</string>
+    <string name="overlay_size">大小</string>
+    <string name="overlay_background">背景不透明度</string>
+    <string name="overlay_text_opacity">文字不透明度</string>
+    <string name="overlay_rgb">RGB 线条</string>
+    <string name="overlay_rgb_summary">帧率下方的线条循环变色</string>
+    <string name="overlay_rgb_speed">RGB 速度</string>
 </resources>

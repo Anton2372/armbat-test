@@ -27,6 +27,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.graphics.PixelFormat
 import android.view.Display
 import android.view.InputDevice
 import android.view.KeyCharacterMap
@@ -1358,13 +1359,46 @@ class GuestLauncher(
                 return
             }
             val view = PerfOverlayView(context, targetRate, parts)
-            addView(view, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             overlay = view
+            view.visibility = if (overlayActive) View.VISIBLE else View.GONE
             view.setActive(overlayActive)
+            if (isAttachedToWindow) showOverlayWindow()
         }
+
+        /**
+         * A panel window of its own, like the draggable counter's: drawn inside
+         * the host's window, the overlay ends up under the surfaces of some
+         * archives.
+         */
+        private fun showOverlayWindow() {
+            val view = overlay ?: return
+            if (view.parent != null) return
+            val token = windowToken ?: return
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT,
+            )
+            params.token = token
+            if (Build.VERSION.SDK_INT >= 30) {
+                params.fitInsetsTypes = 0
+                params.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
+            runCatching { windowManager()?.addView(view, params) }
+                .onFailure { ArmbatLog.w(TAG, "perf overlay window: $it") }
+        }
+
+        private fun windowManager(): WindowManager? =
+            context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
 
         fun setOverlayActive(active: Boolean) {
             overlayActive = active
+            overlay?.visibility = if (active) View.VISIBLE else View.GONE
             overlay?.setActive(active)
         }
 
@@ -1477,11 +1511,16 @@ class GuestLauncher(
             val observer = viewTreeObserver
             observing = observer
             observer.addOnPreDrawListener(preDraw)
+            // The window's token is not ready for a child window until this pass ends.
+            post { if (isAttachedToWindow) showOverlayWindow() }
         }
 
         override fun onDetachedFromWindow() {
             observing?.removeOnPreDrawListener(preDraw)
             observing = null
+            overlay?.takeIf { it.parent != null }?.let {
+                runCatching { windowManager()?.removeViewImmediate(it) }
+            }
             super.onDetachedFromWindow()
         }
 

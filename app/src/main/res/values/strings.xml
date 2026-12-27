@@ -256,4 +256,13 @@
     <string name="microg_consent_title">Download microG?</string>
     <string name="microg_consent_text">Armbat will download about %1$s of GmsCore and FakeStore (release %2$s) from github.com/microg/GmsCore over HTTPS, verify their pinned SHA-256 hashes, and store them privately in the container. Both are open-source under Apache License 2.0.</string>
     <string name="download_channel_name">Downloads</string>
+    <string name="overlay_device">Phone and chip</string>
+    <string name="overlay_device_summary">Model of the phone and its processor</string>
+    <string name="overlay_look">Look</string>
+    <string name="overlay_size">Size</string>
+    <string name="overlay_background">Background opacity</string>
+    <string name="overlay_text_opacity">Text opacity</string>
+    <string name="overlay_rgb">RGB line</string>
+    <string name="overlay_rgb_summary">The line under the frame rate cycles through colors</string>
+    <string name="overlay_rgb_speed">RGB speed</string>
 </resources>
