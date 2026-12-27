@@ -21,11 +21,13 @@
 #include "armbat/guest_arena.h"
 #include "armbat/guest_container.h"
 #include "armbat/guest_modules.h"
+#include "armbat/frame_diagnostics.h"
 #include "armbat/hle.h"
 #include "armbat/handles.h"
 #include "armbat/image_enhance.h"
 #include "armbat/pvrtc.h"
 #include "armbat/s3tc.h"
+#include "armbat/trace.h"
 
 // GLES is forwarded to the host driver. The guest address space is the
 // arena and the arena is ordinary host memory, so a guest pointer is already a
@@ -153,17 +155,37 @@ int CurrentContextVersion() {
     return version;
 }
 
-// Major version of the current context by the driver's own words: "OpenGL ES 3.2
-// ..." where CurrentContextVersion says 2, and 1 for "OpenGL ES-CM 1.1 ...". 0
-// without a context. Cheap enough for every draw, which asking EGL is not.
+// Major version of the current context by the driver's own words. glGetString
+// costs microseconds, so the answer is cached per EGL context and thread.
+void* CurrentEglContext();
+
 int DriverContextVersion() {
+    ARMBAT_ZONE("gles.driver_version");
+    void* const context = CurrentEglContext();
+    thread_local void* cached_context = nullptr;
+    thread_local int cached_version = -1;
+    thread_local std::uint64_t cached_generation = 0;
+    if (context == nullptr) {
+        cached_context = nullptr;
+        cached_version = -1;
+        cached_generation = 0;
+        return 0;
+    }
+    const std::uint64_t generation = image::ContextGeneration();
+    if (context == cached_context && generation == cached_generation && cached_version >= 0) {
+        return cached_version;
+    }
     static const auto get_string =
         Gl<const unsigned char* (*)(unsigned int)>("glGetString");
     const char* const text =
         get_string != nullptr ? reinterpret_cast<const char*>(get_string(0x1f02 /* GL_VERSION */))
                               : nullptr;
     const char* const digit = text != nullptr ? std::strpbrk(text, "0123456789") : nullptr;
-    return digit != nullptr ? *digit - '0' : 0;
+    const int version = digit != nullptr ? *digit - '0' : 0;
+    cached_context = context;
+    cached_version = version;
+    cached_generation = generation;
+    return version;
 }
 
 // Whether the current context has an extension.
@@ -618,8 +640,50 @@ constexpr ExtensionCall kBlendEquationSeparate = {"glBlendEquationSeparateOES",
 // of this live in GlesState, one per context, because the host error state is per
 // context as well.
 struct PendingGlError {
-    std::atomic<unsigned int> value{0};
+    // Four 16-bit errors in arrival order; a slot holds zero when empty.
+    std::atomic<std::uint64_t> values{0};
 };
+
+void PushGlError(PendingGlError& pending, unsigned int error) {
+    if (error == 0) {
+        return;
+    }
+    const std::uint64_t slot = static_cast<std::uint16_t>(error);
+    std::uint64_t current = pending.values.load(std::memory_order_relaxed);
+    for (;;) {
+        std::uint64_t desired = 0;
+        bool placed = false;
+        for (int shift = 0; shift < 64; shift += 16) {
+            if (((current >> shift) & 0xffffu) == 0) {
+                desired = current | (slot << shift);
+                placed = true;
+                break;
+            }
+        }
+        if (!placed) {
+            return;
+        }
+        if (pending.values.compare_exchange_weak(current, desired, std::memory_order_acq_rel,
+                                                 std::memory_order_relaxed)) {
+            return;
+        }
+    }
+}
+
+unsigned int TakeGlError(PendingGlError& pending) {
+    std::uint64_t current = pending.values.load(std::memory_order_acquire);
+    for (;;) {
+        if ((current & 0xffffu) == 0) {
+            return 0;
+        }
+        const unsigned int error = static_cast<unsigned int>(current & 0xffffu);
+        if (pending.values.compare_exchange_weak(current, current >> 16,
+                                                 std::memory_order_acq_rel,
+                                                 std::memory_order_relaxed)) {
+            return error;
+        }
+    }
+}
 
 // These two queries are the container's own. Whatever the driver reports for one
 // of them must not be picked up by the guest: a query that fails without a
@@ -637,12 +701,7 @@ void StashHostError(PendingGlError& pending) {
     if (take_error == nullptr) {
         return;
     }
-    const unsigned int error = take_error();
-    if (error == 0) {
-        return;
-    }
-    unsigned int expected = 0;
-    pending.value.compare_exchange_strong(expected, error);
+    PushGlError(pending, take_error());
 }
 
 // The host's entry point for `call` in the current context. When the driver has
@@ -661,8 +720,7 @@ public:
             return;
         }
         StashHostError(pending);
-        unsigned int expected = 0;
-        pending.value.compare_exchange_strong(expected, 0x0502u /* GL_INVALID_OPERATION */);
+        PushGlError(pending, 0x0502u /* GL_INVALID_OPERATION */);
     }
 
 private:
@@ -856,6 +914,8 @@ struct GlesState {
     std::unordered_map<void*, std::uint32_t> share_groups;
 };
 
+std::shared_ptr<GlesState> g_gles_state;
+
 // Pixel store state, copied out under the state lock so a call site can compute
 // a buffer layout without holding it.
 struct PixelStore {
@@ -914,6 +974,7 @@ unsigned int BufferBindingQuery(unsigned int target) {
 // once either is switched: an offset passes for a guest address, or a guest
 // address for an offset.
 std::uint32_t BoundBuffer(unsigned int target) {
+    ARMBAT_ZONE("gles.bound_buffer");
     static const auto get_integer = Gl<void (*)(unsigned int, int*)>("glGetIntegerv");
     const unsigned int query = BufferBindingQuery(target);
     int bound = 0;
@@ -1298,26 +1359,53 @@ std::vector<ClientArray> FixedClientArrays() {
     return arrays;
 }
 
+// GL_MAX_VERTEX_ATTRIBS belongs to the current context; the query is cached per
+// thread and EGL context because it costs more than the attribute queries.
+int MaxVertexAttribs() {
+    static const auto get_integer = Gl<void (*)(unsigned int, int*)>("glGetIntegerv");
+    void* const context = CurrentEglContext();
+    thread_local void* cached_context = nullptr;
+    thread_local int cached_limit = -1;
+    thread_local std::uint64_t cached_generation = 0;
+    if (context == nullptr) {
+        cached_context = nullptr;
+        cached_limit = -1;
+        cached_generation = 0;
+        return 0;
+    }
+    if (get_integer == nullptr) {
+        return 0;
+    }
+    const std::uint64_t generation = image::ContextGeneration();
+    if (context == cached_context && generation == cached_generation && cached_limit >= 0) {
+        return cached_limit;
+    }
+    int limit = 0;
+    get_integer(0x8869 /* GL_MAX_VERTEX_ATTRIBS */, &limit);
+    cached_context = context;
+    cached_limit = limit;
+    cached_generation = generation;
+    return limit;
+}
+
 // The client arrays of the next draw, asked of the driver: they belong to the
 // current context and its vertex array object, and a record of the guest's calls
 // can miss one after either is switched.
 std::vector<ClientArray> ClientArrays() {
+    ARMBAT_ZONE("gles.client_arrays");
     static const auto get_attrib =
         Gl<void (*)(unsigned int, unsigned int, int*)>("glGetVertexAttribiv");
     static const auto get_pointer =
         Gl<void (*)(unsigned int, unsigned int, void**)>("glGetVertexAttribPointerv");
-    static const auto get_integer = Gl<void (*)(unsigned int, int*)>("glGetIntegerv");
     std::vector<ClientArray> arrays;
     const int version = DriverContextVersion();
     if (version == 1) {
         return FixedClientArrays();
     }
-    if (version == 0 || get_attrib == nullptr || get_pointer == nullptr ||
-        get_integer == nullptr) {
+    if (version == 0 || get_attrib == nullptr || get_pointer == nullptr) {
         return arrays;
     }
-    int count = 0;
-    get_integer(0x8869 /* GL_MAX_VERTEX_ATTRIBS */, &count);
+    const int count = MaxVertexAttribs();
     for (int i = 0; i < count; ++i) {
         const auto index = static_cast<unsigned int>(i);
         int enabled = 0;
@@ -1424,6 +1512,7 @@ bool DrawReads(const ClientArray& array) {
 // check belongs here, with the largest vertex index the draw can reach.
 bool ValidateDrawArrays(HleCall& call, GuestArena& arena, const std::vector<ClientArray>& arrays,
                         const char* name, std::uint64_t max_index) {
+    ARMBAT_ZONE("gles.validate_draw");
     for (const ClientArray& array : arrays) {
         const std::size_t element = AttributeElementSize(static_cast<unsigned int>(array.type));
         if (element == 0 || array.size <= 0) {
@@ -2389,6 +2478,13 @@ std::string MatchPrecision(std::string source, const std::vector<UniformDecl>& d
 
 }  // namespace
 
+void QueueHostGlError(unsigned error) {
+    if (g_gles_state == nullptr) {
+        return;
+    }
+    PushGlError(g_gles_state->pending_error, error);
+}
+
 void SetGuestS3tcTextures(bool declared) {
     g_s3tc_textures.store(declared, std::memory_order_relaxed);
 }
@@ -2573,6 +2669,7 @@ std::string MissingHostExtensionCalls() {
 
 void RegisterGlesFunctions(HleRegistry& registry) {
     auto state = std::make_shared<GlesState>();
+    g_gles_state = state;
 
     // The mechanical entry points first. HleRegistry::Add replaces an existing
     // name, so the hand-written handlers below -- the ones whose pointers, 64-bit
@@ -2693,10 +2790,9 @@ void RegisterGlesFunctions(HleRegistry& registry) {
         // GL keeps the first error, so the older of the two is the answer.
         const unsigned int fresh = function();
         if (fresh != 0) {
-            unsigned int expected = 0;
-            state->pending_error.value.compare_exchange_strong(expected, fresh);
+            PushGlError(state->pending_error, fresh);
         }
-        call.Return(state->pending_error.value.exchange(0));
+        call.Return(TakeGlError(state->pending_error));
     });
     registry.Add("glGetIntegerv", [state](HleCall& call) {
         static const auto function = Gl<void (*)(unsigned int, int*)>("glGetIntegerv");
@@ -6219,9 +6315,13 @@ void RegisterGlesFunctions(HleRegistry& registry) {
     // pointer over. Without these the shim exports the entry point, the call
     // succeeds, and the engine binds object zero because no name was written.
     {
-        const auto add_name_array = [&registry](const char* gen_name, const char* del_name) {
-            const auto gen = Gl<void (*)(int, unsigned int*)>(gen_name);
-            const auto del = Gl<void (*)(int, const unsigned int*)>(del_name);
+        const auto add_name_array = [&registry](const char* gen_name, const char* del_name,
+                                                 const char* host_gen = nullptr,
+                                                 const char* host_del = nullptr) {
+            const auto gen = Gl<void (*)(int, unsigned int*)>(host_gen != nullptr ? host_gen
+                                                                                   : gen_name);
+            const auto del = Gl<void (*)(int, const unsigned int*)>(host_del != nullptr ? host_del
+                                                                                         : del_name);
             const std::string gen_id = gen_name;
             const std::string del_id = del_name;
             registry.Add(gen_name, [gen, gen_id](HleCall& call) {
@@ -6256,10 +6356,17 @@ void RegisterGlesFunctions(HleRegistry& registry) {
             });
         };
         add_name_array("glGenVertexArrays", "glDeleteVertexArrays");
+        // OES/EXT aliases are what ES 2 engines call; left stubbed they never
+        // write a name and every object collapses onto zero.
+        add_name_array("glGenVertexArraysOES", "glDeleteVertexArraysOES",
+                       "glGenVertexArrays", "glDeleteVertexArrays");
         add_name_array("glGenSamplers", "glDeleteSamplers");
         add_name_array("glGenQueries", "glDeleteQueries");
+        add_name_array("glGenQueriesEXT", "glDeleteQueriesEXT", "glGenQueries", "glDeleteQueries");
         add_name_array("glGenTransformFeedbacks", "glDeleteTransformFeedbacks");
         add_name_array("glGenProgramPipelines", "glDeleteProgramPipelines");
+        add_name_array("glGenProgramPipelinesEXT", "glDeleteProgramPipelinesEXT",
+                       "glGenProgramPipelines", "glDeleteProgramPipelines");
     }
 
     // Unity 5 skins on ES 3 with transform feedback: a vertex pass writes the

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Region
 import android.graphics.Typeface
 import android.hardware.display.DisplayManager
 import android.os.BatteryManager
@@ -42,7 +43,7 @@ object PerfOverlay {
     data class Launch(val parts: Set<Part>)
 
     fun show(context: Context, part: Part): Boolean =
-        prefs(context).getBoolean(part.key, true)
+        prefs(context).getBoolean(part.key, false)
 
     fun setShow(context: Context, part: Part, shown: Boolean) {
         prefs(context).edit().putBoolean(part.key, shown).commit()
@@ -170,6 +171,9 @@ class PerfOverlayView(
         isFocusable = false
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
+
+    // Keep the overlay from subtracting a full-screen rect from the SurfaceView transparent hole.
+    override fun gatherTransparentRegion(region: Region?): Boolean = false
 
     fun setActive(active: Boolean) {
         if (this.active == active) return

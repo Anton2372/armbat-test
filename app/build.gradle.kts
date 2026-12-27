@@ -33,8 +33,8 @@ android {
         applicationId = "dev.armbat.test"
         minSdk = 31
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.2.2"
+        versionCode = 10
+        versionName = "0.3.0"
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -185,6 +185,8 @@ dependencies {
     // debuggable (anti-cheat kills debuggable processes), so the hidden API
     // policy has to be lifted from inside the process instead.
     implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.2")
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
 }
 
