@@ -311,4 +311,6 @@
     <string name="log_category_files">Log: files</string>
     <string name="log_category_audio">Log: audio</string>
     <string name="log_category_linker">Log: library loading</string>
+    <string name="log_content">What to log</string>
+    <string name="log_content_none">Nothing extra</string>
 </resources>

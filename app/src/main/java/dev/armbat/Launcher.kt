@@ -965,6 +965,11 @@ fun PackageSettingsScreen(app: ApkInfo, onBack: () -> Unit, onSilence: () -> Uni
     val overrideCount = listOf(widescreen, resolution, refreshRate, imageMode, standalone)
         .count { it != null }
 
+    val counterAppContext = LocalContext.current
+    var appCounterOpen by remember(app.packageName) { mutableStateOf(false) }
+    var counterChoice by remember(app.packageName) {
+        mutableStateOf(AppCounter.choice(counterAppContext, app.packageName))
+    }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().background(HoloBlack)) {
             HoloHeader(app.label, onBack)
@@ -1059,26 +1064,10 @@ fun PackageSettingsScreen(app: ApkInfo, onBack: () -> Unit, onSilence: () -> Uni
                 var focusPause by remember(app.packageName) {
                     mutableStateOf(FocusPause.isEnabled(pauseContext, app.packageName))
                 }
-                var counterChoice by remember(app.packageName) {
-                    mutableStateOf(AppCounter.choice(pauseContext, app.packageName))
-                }
-                // A tap moves to the next choice.
                 SettingsRow(
                     title = stringResource(R.string.fps_counter),
-                    summary = stringResource(
-                        when (counterChoice) {
-                            "off" -> R.string.counter_off
-                            "simple" -> R.string.counter_simple
-                            "panel" -> R.string.counter_panel
-                            "both" -> R.string.counter_both
-                            else -> R.string.counter_global
-                        },
-                    ),
-                    onClick = {
-                        val choices = AppCounter.CHOICES
-                        counterChoice = choices[(choices.indexOf(counterChoice) + 1) % choices.size]
-                        AppCounter.set(pauseContext, app.packageName, counterChoice)
-                    },
+                    summary = stringResource(appCounterLabel(counterChoice)),
+                    onClick = { appCounterOpen = true },
                 )
                 HoloDivider()
                 ToggleRow(
@@ -1131,6 +1120,20 @@ fun PackageSettingsScreen(app: ApkInfo, onBack: () -> Unit, onSilence: () -> Uni
                     )
                 }
             }
+        }
+
+        if (appCounterOpen) {
+            ChoiceDialog(
+                title = stringResource(R.string.fps_counter),
+                options = AppCounter.CHOICES.map { it to stringResource(appCounterLabel(it)) },
+                selected = counterChoice,
+                onPick = {
+                    appCounterOpen = false
+                    counterChoice = it
+                    AppCounter.set(counterAppContext, app.packageName, it)
+                },
+                onDismiss = { appCounterOpen = false },
+            )
         }
 
         if (widescreenOpen) {
@@ -1285,6 +1288,9 @@ fun SettingsScreen(
     var touchSoundOpen by remember { mutableStateOf(false) }
     var languageOpen by remember { mutableStateOf(false) }
     var logLevelOpen by remember { mutableStateOf(false) }
+    var logContentOpen by remember { mutableStateOf(false) }
+    val logContext = LocalContext.current
+    var muted by remember { mutableStateOf(LogFilter.muted(logContext)) }
     var resolutionOpen by remember { mutableStateOf(false) }
     var refreshRateOpen by remember { mutableStateOf(false) }
     var imageModeOpen by remember { mutableStateOf(false) }
@@ -1338,20 +1344,17 @@ fun SettingsScreen(
                     summary = stringResource(logLevelLabel(logLevel)),
                     onClick = { logLevelOpen = true },
                 )
-                val logContext = LocalContext.current
-                var muted by remember { mutableStateOf(LogFilter.muted(logContext)) }
-                for ((category, label) in LogFilter.CATEGORIES) {
-                    HoloDivider()
-                    ToggleRow(
-                        title = stringResource(label),
-                        summary = stringResource(R.string.log_category_hint),
-                        checked = category !in muted,
-                        onToggle = {
-                            muted = if (category in muted) muted - category else muted + category
-                            LogFilter.set(logContext, muted)
-                        },
-                    )
-                }
+                HoloDivider()
+                val written = LogFilter.CATEGORIES.filter { it.first !in muted }
+                SettingsRow(
+                    title = stringResource(R.string.log_content),
+                    summary = if (written.isEmpty()) {
+                        stringResource(R.string.log_content_none)
+                    } else {
+                        written.map { stringResource(it.second) }.joinToString(", ")
+                    },
+                    onClick = { logContentOpen = true },
+                )
                 SectionLabel(stringResource(R.string.section_personalization))
                 AospSettingsRow(
                     icon = R.drawable.ic_settings_home,
@@ -1498,6 +1501,17 @@ fun SettingsScreen(
                     onLogLevel(it)
                 },
                 onDismiss = { logLevelOpen = false },
+            )
+        }
+
+        if (logContentOpen) {
+            LogContentDialog(
+                muted = muted,
+                onToggle = {
+                    muted = if (it in muted) muted - it else muted + it
+                    LogFilter.set(logContext, muted)
+                },
+                onDismiss = { logContentOpen = false },
             )
         }
 
@@ -2075,6 +2089,81 @@ private fun LogLevelDialog(
         onPick = onPick,
         onDismiss = onDismiss,
     )
+}
+
+private fun appCounterLabel(choice: String): Int = when (choice) {
+    "off" -> R.string.counter_off
+    "simple" -> R.string.counter_simple
+    "panel" -> R.string.counter_panel
+    "both" -> R.string.counter_both
+    else -> R.string.counter_global
+}
+
+/** What goes into the log: any number of categories, ticked in place. */
+@Composable
+private fun LogContentDialog(
+    muted: Set<String>,
+    onToggle: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.65f))
+            .scrim(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .width(300.dp)
+                .kitKatDialog(),
+        ) {
+            Text(
+                stringResource(R.string.log_content),
+                color = HoloBlue,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Normal,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 4.dp),
+            )
+            Text(
+                stringResource(R.string.log_category_hint),
+                color = HoloDim,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
+            )
+            // Scrolls on its own: in landscape the list is taller than the screen.
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                for ((category, label) in LogFilter.CATEGORIES) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .kitKatClickable { onToggle(category) }
+                            .padding(horizontal = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(label),
+                            color = HoloText,
+                            fontSize = 15.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        SettingsCheckMark(category !in muted)
+                    }
+                }
+            }
+            HoloDivider()
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                DialogAction(
+                    text = stringResource(R.string.ok),
+                    onClick = onDismiss,
+                )
+            }
+        }
+    }
 }
 
 @Composable
