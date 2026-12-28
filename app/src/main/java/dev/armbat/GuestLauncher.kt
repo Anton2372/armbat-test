@@ -3345,6 +3345,11 @@ class GuestLauncher(
                 hosted?.frame?.updateLayoutParams<FrameLayout.LayoutParams> {
                     bottomMargin = lift
                 }
+                // Only a change is logged: the listener fires on every inset
+                // dispatch, and the keyboard animation alone would flood the
+                // log with identical lines.
+                ArmbatLog.i(TAG, "ime=$ime bars=$bars lift=$lift")
+                ArmbatLog.i(TAG, "guest surface lifted $lift px for the keyboard")
                 // The keyboard closing is the moment a surface lost under it
                 // has to come back: rebuild a dead one so the engine gets
                 // callback 7 again instead of staying on a black frame. A live
