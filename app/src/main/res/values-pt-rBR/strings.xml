@@ -113,6 +113,10 @@
     <string name="own_window_on">Ligado - o app roda na própria tarefa; fechá-lo retorna à biblioteca</string>
     <string name="own_window_off">Desligado - os apps abrem dentro do launcher</string>
     <string name="error_app_running">Um app já está em execução. Feche-o primeiro.</string>
+    <string name="guest_already_running">Um app já está em execução</string>
+    <string name="guest_another_running">Outro app já está em execução</string>
+    <string name="guest_continue">Continuar</string>
+    <string name="guest_restart">Reiniciar</string>
     <string name="tap_to_close">Toque para fechar</string>
 
     <string name="screen_size">Tamanho da tela</string>

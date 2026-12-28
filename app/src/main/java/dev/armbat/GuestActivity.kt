@@ -504,11 +504,19 @@ class GuestActivity : ComponentActivity() {
             // looks live from here even when its onPause wedged its main
             // thread, so the person decides whether to go back to it or to
             // start over.
+            // The dialog belongs to the caller's language, not the phone's: it
+            // is resolved through the same wrapped context the activity uses.
+            val strings = AppLocale.wrap(activity)
             android.app.AlertDialog.Builder(activity)
                 .setTitle(label)
-                .setMessage(if (resume) "Игра уже запущена" else "Другая игра уже запущена")
-                .setPositiveButton("Продолжить") { _, _ -> context.startActivity(intent) }
-                .setNegativeButton("Перезапустить") { _, _ ->
+                .setMessage(
+                    strings.getString(
+                        if (resume) R.string.guest_already_running
+                        else R.string.guest_another_running,
+                    ),
+                )
+                .setPositiveButton(R.string.guest_continue) { _, _ -> context.startActivity(intent) }
+                .setNegativeButton(R.string.guest_restart) { _, _ ->
                     ArmbatLog.i(TAG, "reaping guest process pid=$previous on request")
                     android.os.Process.killProcess(previous)
                     marker.delete()

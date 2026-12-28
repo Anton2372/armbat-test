@@ -112,6 +112,10 @@
     <string name="own_window_on">Aktif - aplikasi berjalan di tugasnya sendiri; menutupnya kembali ke pustaka</string>
     <string name="own_window_off">Nonaktif - aplikasi terbuka di dalam peluncur</string>
     <string name="error_app_running">Aplikasi sudah berjalan. Tutup terlebih dahulu.</string>
+    <string name="guest_already_running">Aplikasi sudah berjalan</string>
+    <string name="guest_another_running">Aplikasi lain sudah berjalan</string>
+    <string name="guest_continue">Lanjutkan</string>
+    <string name="guest_restart">Mulai ulang</string>
     <string name="tap_to_close">Ketuk untuk menutup</string>
 
     <string name="screen_size">Ukuran layar</string>

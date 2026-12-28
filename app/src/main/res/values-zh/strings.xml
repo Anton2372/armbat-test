@@ -114,6 +114,10 @@
     <string name="own_window_on">开 - 应用在自己的任务中运行，关闭后返回书库</string>
     <string name="own_window_off">关 - 应用在启动器内打开</string>
     <string name="error_app_running">已有应用在运行，请先关闭它。</string>
+    <string name="guest_already_running">应用已在运行</string>
+    <string name="guest_another_running">另一个应用已在运行</string>
+    <string name="guest_continue">继续</string>
+    <string name="guest_restart">重启</string>
     <string name="tap_to_close">点击关闭</string>
 
     <string name="screen_size">屏幕分辨率</string>
