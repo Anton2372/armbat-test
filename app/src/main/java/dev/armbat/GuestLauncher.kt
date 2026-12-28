@@ -1485,6 +1485,36 @@ class GuestLauncher(
             alignLayers()
         }
 
+        /**
+         * Rebuilds a guest surface the platform destroyed while the host was
+         * away.
+         *
+         * A soft keyboard under a resized window tears the surface down and the
+         * platform does not always hand a fresh one back on return, which
+         * leaves the engine drawing into a dead buffer: a black picture. An
+         * invalid surface is toggled off and on so the holder re-creates it and
+         * the archive gets onNativeWindowCreated again -- callback 7, the call
+         * the engine rebuilds its EGL context from.
+         */
+        fun refreshDeadSurfaces() {
+            val dead = ArrayList<SurfaceView>()
+            fun walk(view: View) {
+                if (view is SurfaceView && !view.holder.surface.isValid) dead.add(view)
+                if (view is ViewGroup) {
+                    for (index in 0 until view.childCount) walk(view.getChildAt(index))
+                }
+            }
+            walk(this)
+            if (dead.isEmpty()) return
+            ArmbatLog.i(TAG, "refreshing ${dead.size} dead guest surface(s)")
+            for (surface in dead) {
+                surface.visibility = View.INVISIBLE
+                surface.post { surface.visibility = View.VISIBLE }
+            }
+            requestLayout()
+            GuestNatives.windowResized()
+        }
+
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
             fit()
@@ -3299,7 +3329,16 @@ class GuestLauncher(
             val bars = insets.getInsets(
                 androidx.core.view.WindowInsetsCompat.Type.systemBars(),
             ).bottom
-            val lift = (ime - bars).coerceAtLeast(0)
+            var lift = (ime - bars).coerceAtLeast(0)
+            if (lift == 0) {
+                // Some devices report no IME inset under adjustNothing; the
+                // shrinking visible frame is then the only signal. The window
+                // itself is never resized, only the frame is lifted by the
+                // margin.
+                val rect = android.graphics.Rect()
+                root.getWindowVisibleDisplayFrame(rect)
+                lift = (root.height - rect.height()).coerceAtLeast(0)
+            }
             if (lift != keyboardLift) {
                 keyboardLift = lift
                 hosted?.frame?.updateLayoutParams<FrameLayout.LayoutParams> {
@@ -3884,6 +3923,12 @@ class GuestLauncher(
         }
         windowFocus(hosted, true)
         hosted.resumed = true
+        // A surface the platform destroyed while the host was away is rebuilt
+        // before the archive is told it is visible again, so returning from the
+        // restart dialog does not come back to a black picture.
+        if (settled) {
+            hosted.frame.refreshDeadSurfaces()
+        }
         if (failure == null) {
             ArmbatLog.i(TAG, "resumed: ${hosted.info.name} in ${since(start)} ms")
         } else {
