@@ -889,7 +889,11 @@ extern "C" JNIEXPORT void JNICALL
 Java_dev_armbat_GuestNatives_windowResized(JNIEnv*, jobject /*self*/) {
     const std::lock_guard lock(g_mutex);
     if (!g_host.library.empty()) {
-        if (g_host.activity != nullptr && g_host.callbacks != nullptr) {
+        // A resize with no window is not a resize: the guest never had one to
+        // tell its engine about, so the callback stays unanswered until a
+        // surface exists.
+        if (g_host.activity != nullptr && g_host.callbacks != nullptr &&
+            g_host.window != nullptr) {
             if (g_host.callbacks->onNativeWindowResized != nullptr) {
                 g_host.callbacks->onNativeWindowResized(g_host.activity, g_host.window);
             }

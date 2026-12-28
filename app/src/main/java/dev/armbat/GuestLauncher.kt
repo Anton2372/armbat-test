@@ -1354,6 +1354,8 @@ class GuestLauncher(
         private var initialLayoutDone = false
         private var overlay: PerfOverlayView? = null
         private var overlayActive = false
+        private var announcedWidth = 0
+        private var announcedHeight = 0
 
         fun addPerfOverlay(targetRate: Float, parts: Set<PerfOverlay.Part>) {
             if (overlay != null) {
@@ -1471,6 +1473,15 @@ class GuestLauncher(
             child.translationX = shiftX
             child.translationY = shiftY
             ArmbatLog.i(TAG, "guest surface ${virtualWidth}x$virtualHeight at ${factor}x, shift $shiftX,$shiftY")
+            // The guest's window is the host window re-laid out: a real change
+            // in the frame's own size is the activity's onNativeWindowResized
+            // and redraw, the pair the platform sends for a surface of a new
+            // shape. A size that did not change is not announced.
+            if (width != announcedWidth || height != announcedHeight) {
+                announcedWidth = width
+                announcedHeight = height
+                GuestNatives.windowResized()
+            }
             alignLayers()
         }
 
@@ -3813,6 +3824,21 @@ class GuestLauncher(
             downHandled || upHandled
         }.onFailure { ArmbatLog.w(TAG, "back: ${hosted.info.name}: $it") }.getOrDefault(false)
         ArmbatLog.i(TAG, "back: ${hosted.info.name} handled=$handled")
+        return true
+    }
+
+    /**
+     * Hides the soft keyboard when it is up over the guest, and reports whether
+     * it did. The frame is only lifted for the keyboard while it is visible
+     * (see watchSoftKeyboard), so a lift above zero means the keyboard is on
+     * screen and a BACK press belongs to it rather than to the archive.
+     */
+    fun hideKeyboard(): Boolean {
+        if (keyboardLift == 0) return false
+        val frame = hosted?.frame ?: return false
+        val imm = host.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+            ?: return false
+        imm.hideSoftInputFromWindow(frame.windowToken, 0)
         return true
     }
 

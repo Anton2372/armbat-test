@@ -332,6 +332,12 @@ class GuestActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            // A keyboard that is up over the guest owns the key: the first BACK
+            // dismisses it, exactly as it would in any other application, and
+            // the archive never sees a press it never asked for.
+            if (event.action == KeyEvent.ACTION_DOWN && guest.hideKeyboard()) {
+                return true
+            }
             if (event.action == KeyEvent.ACTION_DOWN) {
                 backKeyDelivered = guest.pressBack()
                 if (backKeyDelivered) {
@@ -458,20 +464,18 @@ class GuestActivity : ComponentActivity() {
             iconPath: String?,
             overlay: PerfOverlay.Launch? = null,
         ) {
-            // A standalone world owns the :guest process and can only end it
-            // from its own main thread (see GuestLauncher.endWorld). A guest
-            // whose onPause never returns wedges that thread, so its process
-            // outlives the task and singleTask routes the next archive back
-            // into the dead world, leaving only the splash screen. Every
-            // standalone launch starts from a fresh process.
+            // A standalone world owns the :guest process: it cannot be ended
+            // from here without a SIGKILL, which leaves the process in a state
+            // the kernel has to clean up and an archive mid-frame to die
+            // outside its own loop. A world that is still running is therefore
+            // never killed outright. The launch reuses it: singleTask routes
+            // this intent into the activity that already holds it, and the
+            // person decides from the dialog whether to go back to it or to
+            // start over. Only that choice reaps the process.
             val previous = previousGuestPid(context)
-            // The same archive still running is resumed, not restarted.
             val marker = File(context.filesDir, RUNNING_MARKER)
+            // The same archive still running is reused, not started again.
             val resume = previous != null && marker.isFile && marker.readText() == apkPath
-            if (previous != null && !resume) {
-                ArmbatLog.i(TAG, "reaping stale guest process pid=$previous")
-                android.os.Process.killProcess(previous)
-            }
             val intent = Intent(context, GuestActivity::class.java)
                 .putExtra(EXTRA_ARCHIVE, apkPath)
                 .putExtra(EXTRA_LABEL, label)
@@ -485,25 +489,32 @@ class GuestActivity : ComponentActivity() {
             }
             val activity = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
                 .firstOrNull { it is android.app.Activity }
-            if (!resume) {
+            if (previous == null) {
+                // No world to reuse: the task starts clean.
                 intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
                 context.startActivity(intent)
-            } else if (activity == null) {
-                context.startActivity(intent)
-            } else {
-                // A hung guest looks like a live one from here, so the person
-                // decides whether to go back to it or to start over.
-                android.app.AlertDialog.Builder(activity)
-                    .setTitle(label)
-                    .setMessage("Игра уже запущена")
-                    .setPositiveButton("Продолжить") { _, _ -> context.startActivity(intent) }
-                    .setNegativeButton("Перезапустить") { _, _ ->
-                        previousGuestPid(context)?.let { android.os.Process.killProcess(it) }
-                        marker.delete()
-                        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK))
-                    }
-                    .show()
+                return
             }
+            if (activity == null) {
+                // Nothing to ask from; the running task is only brought forward.
+                context.startActivity(intent)
+                return
+            }
+            // A world that is running -- the same archive or an older one --
+            // looks live from here even when its onPause wedged its main
+            // thread, so the person decides whether to go back to it or to
+            // start over.
+            android.app.AlertDialog.Builder(activity)
+                .setTitle(label)
+                .setMessage(if (resume) "Игра уже запущена" else "Другая игра уже запущена")
+                .setPositiveButton("Продолжить") { _, _ -> context.startActivity(intent) }
+                .setNegativeButton("Перезапустить") { _, _ ->
+                    ArmbatLog.i(TAG, "reaping guest process pid=$previous on request")
+                    android.os.Process.killProcess(previous)
+                    marker.delete()
+                    context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                }
+                .show()
         }
 
         /** The process a previous standalone world left behind, if it still runs. */

@@ -278,6 +278,12 @@ class MainActivity : ComponentActivity() {
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            // A keyboard that is up over the guest owns the key: the first BACK
+            // dismisses it, exactly as it would in any other application, and
+            // the archive never sees a press it never asked for.
+            if (event.action == KeyEvent.ACTION_DOWN && guest.hideKeyboard()) {
+                return true
+            }
             if (event.action == KeyEvent.ACTION_DOWN) {
                 backKeyDelivered = guest.pressBack()
                 if (backKeyDelivered) {
