@@ -44,7 +44,6 @@ import android.view.Window
 import android.view.WindowManager
 import android.view.WindowMetrics
 import android.widget.FrameLayout
-import androidx.core.view.updateLayoutParams
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.DexFileFactory
 import com.android.tools.smali.dexlib2.Opcodes
@@ -3309,7 +3308,7 @@ class GuestLauncher(
         }
         frame.bringToFront()
         frame.setInteractive(true)
-        frame.updateLayoutParams<FrameLayout.LayoutParams> { bottomMargin = keyboardLift }
+        frame.translationY = -keyboardLift.toFloat()
         frame.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         // The guest's window is on screen now; from here the platform may focus
         // the host and drive keys and touch into the archive (see launch).
@@ -3391,9 +3390,9 @@ class GuestLauncher(
             }
             if (lift != keyboardLift) {
                 keyboardLift = lift
-                hosted?.frame?.updateLayoutParams<FrameLayout.LayoutParams> {
-                    bottomMargin = lift
-                }
+                // Moved, not shrunk: a resized frame takes the guest's surface
+                // down, and a native engine (MCPE) stays black after that.
+                hosted?.frame?.translationY = -lift.toFloat()
                 // Only a change is logged: the listener fires on every inset
                 // dispatch, and the keyboard animation alone would flood the
                 // log with identical lines.
@@ -3404,9 +3403,13 @@ class GuestLauncher(
                 // the truth here: while it says the archive has no window, the
                 // content is rebuilt so the engine gets callback 7 again
                 // instead of staying on a black frame.
-                if (!GuestNatives.hasWindow()) {
-                    hosted?.frame?.recreateGuestSurface()
-                }
+                // Asked a moment later, so a surface that is only being
+                // moved is not torn down again.
+                root.postDelayed({
+                    if (!GuestNatives.hasWindow()) {
+                        hosted?.frame?.recreateGuestSurface()
+                    }
+                }, 500)
             }
             insets
         }
