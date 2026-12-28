@@ -3298,6 +3298,20 @@ class GuestLauncher(
             GuestNatives.inputQueue()
         }
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(host.window, false)
+        // The keyboard must not resize the host window, or the platform tears
+        // the guest's surface down (see watchSoftKeyboard). The manifest asks
+        // for adjustNothing, but the value is set again here: the window is
+        // re-created with edge-to-edge above, and the mode that counts is the
+        // one in force when the IME is requested.
+        host.window.setSoftInputMode(
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED,
+        )
+        ArmbatLog.i(
+            TAG,
+            "host softInputMode=0x" +
+                Integer.toHexString(host.window.attributes?.softInputMode ?: 0),
+        )
         val bars = androidx.core.view.WindowCompat.getInsetsController(host.window, frame)
         bars.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
         bars.systemBarsBehavior =
@@ -3350,11 +3364,12 @@ class GuestLauncher(
                 // log with identical lines.
                 ArmbatLog.i(TAG, "ime=$ime bars=$bars lift=$lift")
                 ArmbatLog.i(TAG, "guest surface lifted $lift px for the keyboard")
-                // The keyboard closing is the moment a surface lost under it
-                // has to come back: rebuild a dead one so the engine gets
-                // callback 7 again instead of staying on a black frame. A live
-                // surface is left alone.
-                if (wasUp && lift == 0) {
+                // Opening or closing the keyboard is when the platform tears the
+                // guest's surface down and does not always hand a fresh one
+                // back: rebuild a dead one so the engine gets callback 7 again
+                // instead of staying on a black frame. A live surface is left
+                // alone.
+                if (lift > 0 || (wasUp && lift == 0)) {
                     hosted?.frame?.refreshDeadSurfaces()
                 }
             }
@@ -3815,6 +3830,11 @@ class GuestLauncher(
     /** The host window gained or lost the focus while it stayed resumed. */
     fun onHostFocus(hasFocus: Boolean) {
         val hosted = hosted ?: return
+        // Regaining the focus is the moment a surface the keyboard took down
+        // while the window was unfocused can be rebuilt.
+        if (hasFocus) {
+            hosted.frame.refreshDeadSurfaces()
+        }
         if (hasFocus && focusPaused) {
             resume()
             return
