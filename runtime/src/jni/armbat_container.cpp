@@ -910,6 +910,23 @@ Java_dev_armbat_GuestNatives_windowResized(JNIEnv*, jobject /*self*/) {
     LogLines(g_container->ResizeNativeWindow());
 }
 
+// Whether the archive still has a window to draw into. The platform tears the
+// surface down when the soft keyboard opens and does not always hand a fresh
+// one back, and the Java SurfaceView's own holder keeps answering "valid" for a
+// surface the container has already given up on. This is the truthful answer,
+// read from the state the window callbacks maintain, so the Java side knows
+// when a surface has to be rebuilt instead of trusting Surface.isValid().
+extern "C" JNIEXPORT jboolean JNICALL
+Java_dev_armbat_GuestNatives_hasWindow(JNIEnv*, jobject /*self*/) {
+    const std::lock_guard lock(g_mutex);
+    if (!g_host.library.empty()) {
+        return g_host.window != nullptr ? JNI_TRUE : JNI_FALSE;
+    }
+    return (g_container != nullptr && g_container->Started() && g_window != nullptr)
+               ? JNI_TRUE
+               : JNI_FALSE;
+}
+
 // A native activity reads its touches from the window's input queue, and the
 // platform hands that queue over when the window becomes active -- whatever
 // view the archive chose to put in it. The stand-in for android.app.NativeActivity

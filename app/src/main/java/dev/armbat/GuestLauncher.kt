@@ -1515,6 +1515,42 @@ class GuestLauncher(
             GuestNatives.windowResized()
         }
 
+        /**
+         * Rebuilds the guest's surface after the platform destroyed it.
+         *
+         * The Java SurfaceView's holder can keep answering "valid" for a surface
+         * the container has already been told is gone, so the decision is made
+         * from the container's own state (see GuestNatives.hasWindow) rather
+         * than from Surface.isValid(). The guest content is first toggled off
+         * and on, which makes the holder re-create the surface; if that does
+         * not bring the window back, the content is detached from the window
+         * and put back, which makes the SurfaceView run surfaceCreated for
+         * real. Either way the archive gets callback 7 and rebuilds its EGL
+         * context instead of staying on a black frame.
+         */
+        fun recreateGuestSurface() {
+            val decor = getChildAt(0) ?: return
+            ArmbatLog.i(TAG, "guest surface recreate requested")
+            decor.visibility = View.INVISIBLE
+            decor.post {
+                decor.visibility = View.VISIBLE
+                requestLayout()
+                GuestNatives.windowResized()
+            }
+            decor.postDelayed({
+                if (!GuestNatives.hasWindow() && decor.parent is ViewGroup) {
+                    val parent = decor.parent as ViewGroup
+                    val params = decor.layoutParams
+                    ArmbatLog.i(TAG, "guest surface recreate: reattaching the content")
+                    parent.removeView(decor)
+                    post {
+                        parent.addView(decor, params)
+                        requestLayout()
+                    }
+                }
+            }, 300)
+        }
+
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
             fit()
@@ -3354,7 +3390,6 @@ class GuestLauncher(
                 lift = (root.height - rect.height()).coerceAtLeast(0)
             }
             if (lift != keyboardLift) {
-                val wasUp = keyboardLift > 0
                 keyboardLift = lift
                 hosted?.frame?.updateLayoutParams<FrameLayout.LayoutParams> {
                     bottomMargin = lift
@@ -3364,13 +3399,13 @@ class GuestLauncher(
                 // log with identical lines.
                 ArmbatLog.i(TAG, "ime=$ime bars=$bars lift=$lift")
                 ArmbatLog.i(TAG, "guest surface lifted $lift px for the keyboard")
-                // Opening or closing the keyboard is when the platform tears the
-                // guest's surface down and does not always hand a fresh one
-                // back: rebuild a dead one so the engine gets callback 7 again
-                // instead of staying on a black frame. A live surface is left
-                // alone.
-                if (lift > 0 || (wasUp && lift == 0)) {
-                    hosted?.frame?.refreshDeadSurfaces()
+                // The keyboard takes the surface down and the platform does not
+                // always hand a fresh one back. The container's own state is
+                // the truth here: while it says the archive has no window, the
+                // content is rebuilt so the engine gets callback 7 again
+                // instead of staying on a black frame.
+                if (!GuestNatives.hasWindow()) {
+                    hosted?.frame?.recreateGuestSurface()
                 }
             }
             insets
@@ -3832,8 +3867,8 @@ class GuestLauncher(
         val hosted = hosted ?: return
         // Regaining the focus is the moment a surface the keyboard took down
         // while the window was unfocused can be rebuilt.
-        if (hasFocus) {
-            hosted.frame.refreshDeadSurfaces()
+        if (hasFocus && !GuestNatives.hasWindow()) {
+            hosted.frame.recreateGuestSurface()
         }
         if (hasFocus && focusPaused) {
             resume()

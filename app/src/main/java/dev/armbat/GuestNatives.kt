@@ -281,6 +281,14 @@ internal object GuestNatives {
     external fun windowResized()
 
     /**
+     * Whether the archive still has a window. The Java SurfaceView's holder can
+     * keep reporting a valid surface for one the container has already been
+     * told is gone (see windowDestroyed), so the Java side asks here before it
+     * decides whether a surface has to be rebuilt.
+     */
+    external fun hasWindow(): Boolean
+
+    /**
      * The window is active: the archive gets onInputQueueCreated, the way the
      * platform hands a native activity the queue it reads its touches from.
      * The window carries the queue with it; this is for an archive whose window
