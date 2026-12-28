@@ -29,6 +29,8 @@ import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.iface.reference.Reference
 import com.android.tools.smali.dexlib2.iface.reference.StringReference
 import com.android.tools.smali.dexlib2.iface.reference.TypeReference
+import com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction11n
+import com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction11x
 import com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction21c
 import com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction22c
 import com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction31c
@@ -92,7 +94,7 @@ import java.util.zip.ZipFile
 object GuestDex {
 
     /** Bump when the rewrite rules or the cache layout change. */
-    private const val CACHE_VERSION = 51
+    private const val CACHE_VERSION = 52
 
     private const val CACHE_MARKER = ".ok"
     private const val DEX_CLASS_LOADER_CLASS = "Ldalvik/system/DexClassLoader;"
@@ -497,6 +499,7 @@ object GuestDex {
         val glOwners = glSurfaceViewOwners
             ?: resolveSubclassOwners(listOf(dex), GL_SURFACE_VIEW_CLASS)
         val brokenReferences = mutableSetOf<String>()
+        var unreadableMethods = 0
         val replacements = DEX_LOADER_REPLACEMENT +
             (if (legacySparseArrays) LEGACY_SPARSE_ARRAYS else emptyMap()) +
             (if (readsPixels) BITMAP_OPTIONS else emptyMap())
@@ -630,6 +633,10 @@ object GuestDex {
                             }
                         }
                         val implementation = method.implementation ?: return method
+                        if (!readable(implementation)) {
+                            unreadableMethods++
+                            return throwing(method)
+                        }
                         return RewrittenMethod(
                             method,
                             RewrittenImplementation(
@@ -658,7 +665,9 @@ object GuestDex {
         }
         val broken = if (brokenReferences.isEmpty()) "" else
             ", ${brokenReferences.size} broken references stubbed"
-        ArmbatLog.i("Armbat", "dex paths: ${file.name} rewritten$broken")
+        val unreadable = if (unreadableMethods == 0) "" else
+            ", $unreadableMethods unreadable methods stubbed"
+        ArmbatLog.i("Armbat", "dex paths: ${file.name} rewritten$broken$unreadable")
     }
 
     // ART rejects the historical 036 magic; its layout matches 035 and the
@@ -793,6 +802,50 @@ object GuestDex {
         private val body: MethodImplementation,
     ) : Method by method {
         override fun getImplementation(): MethodImplementation = body
+    }
+
+    /**
+     * Whether every instruction of a body can be decoded. A repackaged archive
+     * can carry a method that ends in the middle of an instruction: ART only
+     * looks at it when its class is verified, but dexlib2 reads every method to
+     * rebuild the file and would abort the whole launch.
+     */
+    private fun readable(implementation: MethodImplementation): Boolean = try {
+        for (instruction in implementation.instructions) {
+            // Decoding is the check itself.
+        }
+        true
+    } catch (error: RuntimeException) {
+        false
+    }
+
+    /** [method] with a body that only throws, so a call to it still fails. */
+    private fun throwing(method: Method): Method {
+        val receiver = if ((method.accessFlags and 0x0008) == 0) 1 else 0
+        // long and double take two registers each.
+        val arguments = receiver + method.parameterTypes.sumOf {
+            val width: Int = if (it.toString() == "J" || it.toString() == "D") 2 else 1
+            width
+        }
+        val body = ImmutableMethodImplementation(
+            arguments + 1,
+            listOf(
+                ImmutableInstruction11n(Opcode.CONST_4, 0, 0),
+                ImmutableInstruction11x(Opcode.THROW, 0),
+            ),
+            emptyList(),
+            emptyList(),
+        )
+        return ImmutableMethod(
+            method.definingClass,
+            method.name,
+            method.parameters,
+            method.returnType,
+            method.accessFlags,
+            method.annotations,
+            method.hiddenApiRestrictions,
+            body,
+        )
     }
 
     private class RewrittenImplementation(
