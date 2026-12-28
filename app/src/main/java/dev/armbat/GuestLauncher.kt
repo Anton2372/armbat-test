@@ -44,6 +44,7 @@ import android.view.Window
 import android.view.WindowManager
 import android.view.WindowMetrics
 import android.widget.FrameLayout
+import androidx.core.view.updateLayoutParams
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.DexFileFactory
 import com.android.tools.smali.dexlib2.Opcodes
@@ -3210,6 +3211,7 @@ class GuestLauncher(
         // GLSurfaceView destroys its EGL context and the archive's GL objects.
         val root = frameHost ?: FrameLayout(host).also { container ->
             frameHost = container
+            watchSoftKeyboard(container)
             host.setContentView(
                 container,
                 ViewGroup.LayoutParams(
@@ -3230,6 +3232,7 @@ class GuestLauncher(
         }
         frame.bringToFront()
         frame.setInteractive(true)
+        frame.updateLayoutParams<FrameLayout.LayoutParams> { bottomMargin = keyboardLift }
         frame.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         // The guest's window is on screen now; from here the platform may focus
         // the host and drive keys and touch into the archive (see launch).
@@ -3272,6 +3275,27 @@ class GuestLauncher(
                     windowFocus(hosted, true)
                 }
             }
+        }
+    }
+
+    private var keyboardLift = 0
+
+    private fun watchSoftKeyboard(root: View) {
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val ime = insets.getInsets(
+                androidx.core.view.WindowInsetsCompat.Type.ime(),
+            ).bottom
+            val bars = insets.getInsets(
+                androidx.core.view.WindowInsetsCompat.Type.systemBars(),
+            ).bottom
+            val lift = (ime - bars).coerceAtLeast(0)
+            if (lift != keyboardLift) {
+                keyboardLift = lift
+                hosted?.frame?.updateLayoutParams<FrameLayout.LayoutParams> {
+                    bottomMargin = lift
+                }
+            }
+            insets
         }
     }
 

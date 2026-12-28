@@ -21,7 +21,7 @@ val fdroidBuild = (project.findProperty("armbatFdroid") as String?) == "true"
 android {
     namespace = "dev.armbat"
     compileSdk = 37
-    buildToolsVersion = "36.0.0"
+    buildToolsVersion = "37.0.0"
     ndkVersion = "29.0.13113456"
 
     dependenciesInfo {
@@ -32,7 +32,7 @@ android {
     defaultConfig {
         applicationId = "dev.armbat.test"
         minSdk = 31
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 10
         versionName = "0.3.0"
         ndk {
