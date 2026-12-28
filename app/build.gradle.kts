@@ -55,9 +55,11 @@ android {
                     "-DANDROID_STL=c++_static",
                     "-DANDROID_ARM_NEON=ON",
                     // The runtime reports the APK version in its log; Gradle owns
-                    // the number so there is no second copy to drift.
+                    // the number so there is no second copy to drift. The build
+                    // id is what ties a log to the exact nightly it came from.
                     "-DARMBAT_VERSION_NAME=$versionName",
                     "-DARMBAT_VERSION_CODE=$versionCode",
+                    "-DARMBAT_BUILD_ID=$buildId",
                     // A warning in the container's own sources is an error only
                     // when asked for: -ParmbatWerror=true is the CI gate, a local
                     // build stays readable.

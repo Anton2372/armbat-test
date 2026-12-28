@@ -440,12 +440,18 @@ void WriteHeader(int fd) {
     time_t seconds = ::time(nullptr);
     tm broken{};
     ::localtime_r(&seconds, &broken);
+    // A release build has no build id; the field is still named so a log can be
+    // tied back to the exact nightly it came from.
+    const char* build_id = BuildIdString();
+    if (build_id == nullptr || build_id[0] == '\0') {
+        build_id = "-";
+    }
     const int length = std::snprintf(
         line, sizeof(line),
-        "======== armbat %s pid=%d %04d-%02d-%02d %02d:%02d:%02d ========\n"
+        "======== armbat %s build=%s pid=%d %04d-%02d-%02d %02d:%02d:%02d ========\n"
         "device: %s sdk=%s release=%s abi=%s page=%ld\n",
-        VersionString(), static_cast<int>(::getpid()), broken.tm_year + 1900, broken.tm_mon + 1,
-        broken.tm_mday, broken.tm_hour, broken.tm_min, broken.tm_sec,
+        VersionString(), build_id, static_cast<int>(::getpid()), broken.tm_year + 1900,
+        broken.tm_mon + 1, broken.tm_mday, broken.tm_hour, broken.tm_min, broken.tm_sec,
         Property("ro.product.model").c_str(), Property("ro.build.version.sdk").c_str(),
         Property("ro.build.version.release").c_str(), Property("ro.product.cpu.abi").c_str(),
         static_cast<long>(::sysconf(_SC_PAGESIZE)));

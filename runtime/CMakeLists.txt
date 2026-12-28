@@ -46,6 +46,7 @@ add_library(armbat_core STATIC
 # the defaults keep a bare `cmake --preset arm64` build working.
 set(ARMBAT_VERSION_NAME "0.0.0" CACHE STRING "Version name reported by the runtime")
 set(ARMBAT_VERSION_CODE 0 CACHE STRING "Version code reported by the runtime")
+set(ARMBAT_BUILD_ID "" CACHE STRING "Build id reported by the runtime")
 file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/generated/armbat")
 configure_file(version.h.in "${CMAKE_BINARY_DIR}/generated/armbat/version_config.h" @ONLY)
 
