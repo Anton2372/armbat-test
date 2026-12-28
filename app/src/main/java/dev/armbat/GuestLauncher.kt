@@ -3340,9 +3340,17 @@ class GuestLauncher(
                 lift = (root.height - rect.height()).coerceAtLeast(0)
             }
             if (lift != keyboardLift) {
+                val wasUp = keyboardLift > 0
                 keyboardLift = lift
                 hosted?.frame?.updateLayoutParams<FrameLayout.LayoutParams> {
                     bottomMargin = lift
+                }
+                // The keyboard closing is the moment a surface lost under it
+                // has to come back: rebuild a dead one so the engine gets
+                // callback 7 again instead of staying on a black frame. A live
+                // surface is left alone.
+                if (wasUp && lift == 0) {
+                    hosted?.frame?.refreshDeadSurfaces()
                 }
             }
             insets
