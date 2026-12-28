@@ -4017,6 +4017,16 @@ class GuestLauncher(
         if (!isNativeActivity(hosted.activity)) {
             return false
         }
+        // The volume keys belong to the system, not to the archive: a device
+        // never hands them to the window, and the host's own handling turns them
+        // into a volume change. Queued at the archive they would be swallowed,
+        // and the volume could not be raised while a game holds the screen.
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP,
+            KeyEvent.KEYCODE_VOLUME_DOWN,
+            KeyEvent.KEYCODE_VOLUME_MUTE,
+            -> return false
+        }
         return GuestNatives.key(event)
     }
 
