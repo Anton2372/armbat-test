@@ -4050,13 +4050,6 @@ class GuestLauncher(
         if (!isNativeActivity(hosted.activity)) {
             return false
         }
-        // A focused editor owns the key. A device gives the window's keys to the
-        // engine's queue only when the field is not an editor; when the archive
-        // put a real text field in front (Angry Birds Go's name box is one), the
-        // key belongs to that view, and queued at the engine it is swallowed.
-        if (host.window.currentFocus?.onCheckIsTextEditor() == true) {
-            return false
-        }
         // The volume keys belong to the system, not to the archive: a device
         // never hands them to the window, and the host's own handling turns them
         // into a volume change. Queued at the archive they would be swallowed,
