@@ -3451,6 +3451,9 @@ class GuestLauncher(
                 // log with identical lines.
                 ArmbatLog.i(TAG, "ime=$ime bars=$bars lift=$lift")
                 ArmbatLog.i(TAG, "guest surface lifted $lift px for the keyboard")
+                // Who holds the key focus decides whether the archive reads the
+                // keyboard's keys from its input queue or a view eats them first.
+                logImeFocus(root)
                 // The keyboard takes the surface down and the platform does not
                 // always hand a fresh one back. The container's own state is
                 // the truth here: while it says the archive has no window, the
@@ -3466,6 +3469,36 @@ class GuestLauncher(
             }
             insets
         }
+    }
+
+    /**
+     * Records who owns the key focus while the keyboard is up.
+     *
+     * A focused editor consumes the keyboard's keys before the activity ever
+     * sees them, so the archive's input queue stays empty; this prints the view
+     * that holds the focus and the editors in the tree.
+     */
+    private fun logImeFocus(root: View) {
+        val focus = host.window.currentFocus
+        val editorClasses = LinkedHashSet<String>()
+        var editors = 0
+        fun walk(view: View) {
+            if (view.onCheckIsTextEditor()) {
+                editors++
+                editorClasses.add(view.javaClass.name)
+            }
+            if (view is ViewGroup) {
+                for (index in 0 until view.childCount) {
+                    walk(view.getChildAt(index))
+                }
+            }
+        }
+        walk(root)
+        ArmbatLog.i(
+            TAG,
+            "ime focus=${focus?.javaClass?.name} editor=${focus?.onCheckIsTextEditor()} " +
+                "editorsInTree=$editors editorClasses=$editorClasses",
+        )
     }
 
     /**
