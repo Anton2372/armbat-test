@@ -2091,7 +2091,8 @@ private fun LogLevelDialog(
     )
 }
 
-private fun appCounterLabel(choice: String): Int = when (choice) {
+private fun appCounterLabel(choice: String?): Int = when (choice) {
+    null -> R.string.counter_global
     "off" -> R.string.counter_off
     "simple" -> R.string.counter_simple
     "panel" -> R.string.counter_panel
