@@ -29,6 +29,7 @@ import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.iface.reference.Reference
 import com.android.tools.smali.dexlib2.iface.reference.StringReference
 import com.android.tools.smali.dexlib2.iface.reference.TypeReference
+import com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction
 import com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction11n
 import com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction11x
 import com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction21c
@@ -94,7 +95,7 @@ import java.util.zip.ZipFile
 object GuestDex {
 
     /** Bump when the rewrite rules or the cache layout change. */
-    private const val CACHE_VERSION = 52
+    private const val CACHE_VERSION = 53
 
     private const val CACHE_MARKER = ".ok"
     private const val DEX_CLASS_LOADER_CLASS = "Ldalvik/system/DexClassLoader;"
@@ -633,7 +634,10 @@ object GuestDex {
                             }
                         }
                         val implementation = method.implementation ?: return method
-                        if (!readable(implementation)) {
+                        val writable = writable(implementation) { instruction, allocations ->
+                            rewriteInstruction(instruction, allocations)
+                        }
+                        if (!writable) {
                             unreadableMethods++
                             return throwing(method)
                         }
@@ -805,14 +809,20 @@ object GuestDex {
     }
 
     /**
-     * Whether every instruction of a body can be decoded. A repackaged archive
-     * can carry a method that ends in the middle of an instruction: ART only
-     * looks at it when its class is verified, but dexlib2 reads every method to
-     * rebuild the file and would abort the whole launch.
+     * Whether a body survives the rewrite. A repackaged archive can carry junk
+     * that is not code: a method ending in the middle of an instruction, or a
+     * call naming more registers than its format holds. ART only looks at it
+     * when the class is verified, but dexlib2 reads every method to rebuild the
+     * file and would abort the whole launch. So the rewrite is tried on the
+     * method first, down to building each instruction.
      */
-    private fun readable(implementation: MethodImplementation): Boolean = try {
+    private fun writable(
+        implementation: MethodImplementation,
+        rewriter: (Instruction, GuestDexAllocations) -> Instruction,
+    ): Boolean = try {
+        val allocations = GuestDexAllocations(emptyMap())
         for (instruction in implementation.instructions) {
-            // Decoding is the check itself.
+            ImmutableInstruction.of(rewriter(instruction, allocations))
         }
         true
     } catch (error: RuntimeException) {
