@@ -294,6 +294,12 @@ class MainActivity : ComponentActivity() {
                 return true
             }
         }
+        // A native activity reads every key of its window -- the characters a
+        // soft keyboard sends for a field that is not an editor included -- from
+        // the input queue, and the view tree never sees them (see GuestLauncher.key).
+        if (guest.key(event)) {
+            return true
+        }
         return super.dispatchKeyEvent(event)
     }
 
