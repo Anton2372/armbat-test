@@ -302,4 +302,11 @@
     <string name="overlay_seconds">с</string>
     <string name="overlay_drag">Перетаскивать панель</string>
     <string name="overlay_drag_summary">Пока включено, касания по панели не доходят до игры</string>
+    <string name="counter_global">Как в общих настройках</string>
+    <string name="log_category_hint">Пишется в лог со следующего запуска</string>
+    <string name="log_category_graphics">Лог: графика</string>
+    <string name="log_category_jni">Лог: вызовы Java</string>
+    <string name="log_category_files">Лог: файлы</string>
+    <string name="log_category_audio">Лог: звук</string>
+    <string name="log_category_linker">Лог: загрузка библиотек</string>
 </resources>

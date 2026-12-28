@@ -261,4 +261,11 @@
     <string name="overlay_rgb">RGB 线条</string>
     <string name="overlay_rgb_summary">帧率下方的线条循环变色</string>
     <string name="overlay_rgb_speed">RGB 速度</string>
+    <string name="counter_global">跟随全局设置</string>
+    <string name="log_category_hint">下次启动起写入日志</string>
+    <string name="log_category_graphics">日志：图形</string>
+    <string name="log_category_jni">日志：Java 调用</string>
+    <string name="log_category_files">日志：文件</string>
+    <string name="log_category_audio">日志：音频</string>
+    <string name="log_category_linker">日志：库加载</string>
 </resources>

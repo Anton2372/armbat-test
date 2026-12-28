@@ -44,6 +44,8 @@ class FpsOverlay(private val activity: Activity) {
             val primaryFrames = runCatching { GuestNatives.presentedFrames() }.getOrDefault(0) +
                 GuestPresent.presentedFrames.get()
             val frames = if (primaryFrames > 0) primaryFrames else fallbackFrames.get()
+            // The archive is known only once it is prepared, so asked each tick.
+            label.visibility = if (AppCounter.simple(activity)) View.VISIBLE else View.GONE
             val count = frames - lastFrames
             label.text = if (count > 0 && lastTime != 0L) {
                 "FPS ${(count * 1000f / (now - lastTime)).roundToInt()}"
@@ -58,10 +60,6 @@ class FpsOverlay(private val activity: Activity) {
 
     @SuppressLint("ClickableViewAccessibility")
     fun show() {
-        if (!isEnabled(activity)) {
-            hide()
-            return
-        }
         if (view != null) {
             return
         }

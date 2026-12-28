@@ -260,4 +260,11 @@
     <string name="overlay_rgb">Línea RGB</string>
     <string name="overlay_rgb_summary">La línea bajo los FPS cambia de color</string>
     <string name="overlay_rgb_speed">Velocidad RGB</string>
+    <string name="counter_global">Como en los ajustes generales</string>
+    <string name="log_category_hint">Se registra desde el próximo inicio</string>
+    <string name="log_category_graphics">Registro: gráficos</string>
+    <string name="log_category_jni">Registro: llamadas Java</string>
+    <string name="log_category_files">Registro: archivos</string>
+    <string name="log_category_audio">Registro: audio</string>
+    <string name="log_category_linker">Registro: bibliotecas</string>
 </resources>

@@ -258,4 +258,11 @@
     <string name="overlay_rgb">RGB लाइन</string>
     <string name="overlay_rgb_summary">FPS के नीचे की लाइन रंग बदलती है</string>
     <string name="overlay_rgb_speed">RGB गति</string>
+    <string name="counter_global">सामान्य सेटिंग के अनुसार</string>
+    <string name="log_category_hint">अगली बार शुरू होने से लॉग होगा</string>
+    <string name="log_category_graphics">लॉग: ग्राफ़िक्स</string>
+    <string name="log_category_jni">लॉग: Java कॉल</string>
+    <string name="log_category_files">लॉग: फ़ाइलें</string>
+    <string name="log_category_audio">लॉग: ऑडियो</string>
+    <string name="log_category_linker">लॉग: लाइब्रेरी</string>
 </resources>

@@ -304,4 +304,11 @@
     <string name="overlay_seconds">s</string>
     <string name="overlay_drag">Drag the panel</string>
     <string name="overlay_drag_summary">While on, touches on the panel do not reach the game</string>
+    <string name="counter_global">As in the general settings</string>
+    <string name="log_category_hint">Written to the log from the next launch</string>
+    <string name="log_category_graphics">Log: graphics</string>
+    <string name="log_category_jni">Log: Java calls</string>
+    <string name="log_category_files">Log: files</string>
+    <string name="log_category_audio">Log: audio</string>
+    <string name="log_category_linker">Log: library loading</string>
 </resources>

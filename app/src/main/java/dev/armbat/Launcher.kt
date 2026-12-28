@@ -1059,6 +1059,28 @@ fun PackageSettingsScreen(app: ApkInfo, onBack: () -> Unit, onSilence: () -> Uni
                 var focusPause by remember(app.packageName) {
                     mutableStateOf(FocusPause.isEnabled(pauseContext, app.packageName))
                 }
+                var counterChoice by remember(app.packageName) {
+                    mutableStateOf(AppCounter.choice(pauseContext, app.packageName))
+                }
+                // A tap moves to the next choice.
+                SettingsRow(
+                    title = stringResource(R.string.fps_counter),
+                    summary = stringResource(
+                        when (counterChoice) {
+                            "off" -> R.string.counter_off
+                            "simple" -> R.string.counter_simple
+                            "panel" -> R.string.counter_panel
+                            "both" -> R.string.counter_both
+                            else -> R.string.counter_global
+                        },
+                    ),
+                    onClick = {
+                        val choices = AppCounter.CHOICES
+                        counterChoice = choices[(choices.indexOf(counterChoice) + 1) % choices.size]
+                        AppCounter.set(pauseContext, app.packageName, counterChoice)
+                    },
+                )
+                HoloDivider()
                 ToggleRow(
                     title = stringResource(R.string.focus_pause),
                     summary = stringResource(R.string.focus_pause_hint),
@@ -1316,6 +1338,20 @@ fun SettingsScreen(
                     summary = stringResource(logLevelLabel(logLevel)),
                     onClick = { logLevelOpen = true },
                 )
+                val logContext = LocalContext.current
+                var muted by remember { mutableStateOf(LogFilter.muted(logContext)) }
+                for ((category, label) in LogFilter.CATEGORIES) {
+                    HoloDivider()
+                    ToggleRow(
+                        title = stringResource(label),
+                        summary = stringResource(R.string.log_category_hint),
+                        checked = category !in muted,
+                        onToggle = {
+                            muted = if (category in muted) muted - category else muted + category
+                            LogFilter.set(logContext, muted)
+                        },
+                    )
+                }
                 SectionLabel(stringResource(R.string.section_personalization))
                 AospSettingsRow(
                     icon = R.drawable.ic_settings_home,

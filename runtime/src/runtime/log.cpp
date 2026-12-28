@@ -463,6 +463,61 @@ void WriteHeader(int fd) {
     }
 }
 
+// Kinds of records the settings screen can leave out, read from `muted` beside
+// the log when it starts.
+struct Category {
+    const char* name;
+    const char* markers[3];
+};
+constexpr Category kCategories[] = {
+    {"gfx", {"gfx", "gles:", "GetProcAddress"}},
+    {"jni", {"jni:", "jni ", nullptr}},
+    {"fs", {"fs ", "asset:", nullptr}},
+    {"audio", {"opensles", "audio", nullptr}},
+    {"linker", {"linker", "dlopen", nullptr}},
+};
+std::atomic<unsigned> g_muted{0};
+
+void LoadMuted(const std::string& directory) {
+    char text[128] = {};
+    if (std::FILE* file = std::fopen((directory + "/muted").c_str(), "r")) {
+        const std::size_t read = std::fread(text, 1, sizeof(text) - 1, file);
+        text[read] = '\0';
+        std::fclose(file);
+    }
+    unsigned muted = 0;
+    for (unsigned i = 0; i < sizeof(kCategories) / sizeof(kCategories[0]); ++i) {
+        if (std::strstr(text, kCategories[i].name) != nullptr) {
+            muted |= 1u << i;
+        }
+    }
+    g_muted.store(muted, std::memory_order_relaxed);
+}
+
+bool Muted(const char* format, va_list args) {
+    const unsigned muted = g_muted.load(std::memory_order_relaxed);
+    if (muted == 0) {
+        return false;
+    }
+    // Only the start of a record says what kind it is.
+    char head[64];
+    va_list copy;
+    va_copy(copy, args);
+    std::vsnprintf(head, sizeof(head), format, copy);
+    va_end(copy);
+    for (unsigned i = 0; i < sizeof(kCategories) / sizeof(kCategories[0]); ++i) {
+        if ((muted & (1u << i)) == 0) {
+            continue;
+        }
+        for (const char* marker : kCategories[i].markers) {
+            if (marker != nullptr && std::strstr(head, marker) != nullptr) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 }  // namespace
 
 bool LogStart(const std::string& directory) {
@@ -493,6 +548,7 @@ bool LogStart(const std::string& directory) {
         state.written.store(static_cast<std::uint64_t>(status.st_size));
     }
     state.directory = target;
+    LoadMuted(target);
     state.path = path;
     state.fd.store(fd, std::memory_order_release);
     ApplyProperties();
@@ -564,6 +620,9 @@ void LogWriteV(LogLevel level, const char* tag, const char* format, va_list args
     const int file = state.file_level.load(std::memory_order_relaxed);
     const int logcat = state.logcat_level.load(std::memory_order_relaxed);
     if (value < file && value < logcat) {
+        return;
+    }
+    if (value < static_cast<int>(LogLevel::Warn) && Muted(format, args)) {
         return;
     }
     if (!state.started.load(std::memory_order_acquire)) {
