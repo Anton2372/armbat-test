@@ -32,12 +32,17 @@ public class BaseInputConnection implements InputConnection {
 
     public BaseInputConnection(View targetView, boolean fullEditor) {
         note("BaseInputConnection(View, " + fullEditor + ")");
-        delegate = createReal(View.class, targetView, fullEditor);
+        // The archive's own connection is a non-editor one (fullEditor=false):
+        // its engine reads the keyboard from its activity, not from an Editable.
+        // An IME treats a non-editor connection as not editable and never
+        // commits, so the container presents an editor one and takes the text
+        // here instead (see committedText).
+        delegate = createReal(View.class, targetView, true);
     }
 
     public BaseInputConnection(Editable editable, boolean fullEditor) {
         note("BaseInputConnection(Editable, " + fullEditor + ")");
-        delegate = createReal(Editable.class, editable, fullEditor);
+        delegate = createReal(Editable.class, editable, true);
     }
 
     private static InputConnection createReal(Class<?> first, Object value, boolean fullEditor) {
@@ -86,8 +91,14 @@ public class BaseInputConnection implements InputConnection {
         }
     }
 
+    private static boolean notedReads;
+
     @Override
     public CharSequence getTextBeforeCursor(int n, int flags) {
+        if (!notedReads) {
+            notedReads = true;
+            note("getTextBeforeCursor (the IME is reading this connection)");
+        }
         return delegate == null ? null : delegate.getTextBeforeCursor(n, flags);
     }
 
