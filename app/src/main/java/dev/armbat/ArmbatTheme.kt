@@ -176,9 +176,33 @@ object UiCustomization {
     private const val PREFS = "armbat_ui"
     private const val KEY_THEME = "theme"
     private const val KEY_WALLPAPER = "wallpaper"
+    private const val KEY_STATUS_BAR = "status_bar_mode"
+    private const val KEY_NAV_BAR = "nav_bar_mode"
+
+    /** Which status bar the shell shows. */
+    enum class StatusBarMode { CLASSIC, SYSTEM, HIDDEN }
+
+    /** Which navigation bar the shell shows. */
+    enum class NavBarMode { CLASSIC, SYSTEM }
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun statusBarMode(context: Context): StatusBarMode =
+        runCatching { StatusBarMode.valueOf(prefs(context).getString(KEY_STATUS_BAR, null) ?: "") }
+            .getOrDefault(StatusBarMode.CLASSIC)
+
+    fun setStatusBarMode(context: Context, mode: StatusBarMode) {
+        prefs(context).edit().putString(KEY_STATUS_BAR, mode.name).apply()
+    }
+
+    fun navBarMode(context: Context): NavBarMode =
+        runCatching { NavBarMode.valueOf(prefs(context).getString(KEY_NAV_BAR, null) ?: "") }
+            .getOrDefault(NavBarMode.CLASSIC)
+
+    fun setNavBarMode(context: Context, mode: NavBarMode) {
+        prefs(context).edit().putString(KEY_NAV_BAR, mode.name).apply()
+    }
 
     fun themeId(context: Context): String =
         prefs(context).getString(KEY_THEME, null) ?: ArmbatThemes.default.id

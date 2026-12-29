@@ -21,6 +21,16 @@
     <string name="about">О программе</string>
     <string name="theme">Тема</string>
     <string name="wallpaper">Обои</string>
+    <string name="interface_title">Интерфейс</string>
+    <string name="section_status_bar">СТАТУС-БАР</string>
+    <string name="status_bar_mode">Статус-бар</string>
+    <string name="status_bar_classic">Классический (Android 4.x)</string>
+    <string name="status_bar_system">Системный</string>
+    <string name="status_bar_hidden">Скрытый</string>
+    <string name="section_nav_bar">ПАНЕЛЬ НАВИГАЦИИ</string>
+    <string name="nav_bar_mode">Панель навигации</string>
+    <string name="nav_bar_classic">Классическая (Android 4.x)</string>
+    <string name="nav_bar_system">Системная</string>
     <string name="theme_original">Armbat Original</string>
     <string name="theme_original_summary">Оригинальный стиль Armbat</string>
     <string name="theme_kitkat">Android 4.4 KitKat</string>

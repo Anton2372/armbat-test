@@ -23,6 +23,16 @@
     <string name="about">About</string>
     <string name="theme">Theme</string>
     <string name="wallpaper">Wallpaper</string>
+    <string name="interface_title">Interface</string>
+    <string name="section_status_bar">STATUS BAR</string>
+    <string name="status_bar_mode">Status bar</string>
+    <string name="status_bar_classic">Classic (Android 4.x)</string>
+    <string name="status_bar_system">System</string>
+    <string name="status_bar_hidden">Hidden</string>
+    <string name="section_nav_bar">NAVIGATION BAR</string>
+    <string name="nav_bar_mode">Navigation bar</string>
+    <string name="nav_bar_classic">Classic (Android 4.x)</string>
+    <string name="nav_bar_system">System</string>
     <string name="theme_original">Armbat Original</string>
     <string name="theme_original_summary">The original Armbat look</string>
     <string name="theme_kitkat">Android 4.4 KitKat</string>

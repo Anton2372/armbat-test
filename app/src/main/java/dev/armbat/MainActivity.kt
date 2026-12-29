@@ -22,8 +22,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
@@ -73,6 +75,7 @@ class MainActivity : ComponentActivity() {
         data class SilenceEdit(val app: ApkInfo, val back: Screen = Details(app)) : Screen
         data object About : Screen
         data object Apps : Screen
+        data object Interface : Screen
         data object MicroG : Screen
     }
 
@@ -231,7 +234,18 @@ class MainActivity : ComponentActivity() {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.systemBars())
+        // The shell draws its own status bar and nav bar in the classic modes,
+        // so the platform's are hidden there and shown in the system ones.
+        if (UiCustomization.statusBarMode(this) == UiCustomization.StatusBarMode.SYSTEM) {
+            controller.show(WindowInsetsCompat.Type.statusBars())
+        } else {
+            controller.hide(WindowInsetsCompat.Type.statusBars())
+        }
+        if (UiCustomization.navBarMode(this) == UiCustomization.NavBarMode.SYSTEM) {
+            controller.show(WindowInsetsCompat.Type.navigationBars())
+        } else {
+            controller.hide(WindowInsetsCompat.Type.navigationBars())
+        }
     }
 
     override fun onPause() {
@@ -426,6 +440,12 @@ class MainActivity : ComponentActivity() {
         val scope = rememberCoroutineScope()
         var themeId by remember { mutableStateOf(UiCustomization.themeId(context)) }
         var wallpaperChoice by remember { mutableStateOf(UiCustomization.wallpaper(context)) }
+        var statusBarMode by remember { mutableStateOf(UiCustomization.statusBarMode(context)) }
+        var navBarMode by remember { mutableStateOf(UiCustomization.navBarMode(context)) }
+        // The system bars follow the modes: the classic bar/nav of the shell is
+        // an in-app drawing, so the platform's own bars are shown only in the
+        // system modes and hidden otherwise.
+        LaunchedEffect(statusBarMode, navBarMode) { hideSystemNav() }
         var touchSound by remember { mutableStateOf(TouchSound.mode(context)) }
         var apps by remember { mutableStateOf<List<ApkInfo>>(emptyList()) }
         // False until the folder was read once: only then is an empty list empty.
@@ -1046,8 +1066,27 @@ class MainActivity : ComponentActivity() {
                     .fillMaxSize()
                     .background(LocalArmbatTheme.current.palette.background),
             ) {
-            Column(Modifier.fillMaxSize()) {
-                KitKatStatusBar()
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (statusBarMode == UiCustomization.StatusBarMode.SYSTEM) {
+                            Modifier.statusBarsPadding()
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .then(
+                        if (navBarMode == UiCustomization.NavBarMode.SYSTEM) {
+                            Modifier.navigationBarsPadding()
+                        } else {
+                            Modifier
+                        },
+                    ),
+            ) {
+                if (statusBarMode == UiCustomization.StatusBarMode.CLASSIC) {
+                    KitKatStatusBar()
+                }
                 Box(Modifier.weight(1f)) {
                     when (val current = screen) {
                         Screen.Home -> HomeScreen(
@@ -1112,6 +1151,7 @@ class MainActivity : ComponentActivity() {
                             ),
                             onTheme = { screen = Screen.Themes },
                             onWallpaper = { screen = Screen.Wallpapers },
+                            onInterface = { screen = Screen.Interface },
                             touchSound = touchSound,
                             onTouchSound = { picked ->
                                 if (picked == TouchSound.Mode.CUSTOM) {
@@ -1171,6 +1211,20 @@ class MainActivity : ComponentActivity() {
                             onCheckUpdates = { scope.launch { checkUpdates(manual = true) } },
                             onAbout = { screen = Screen.About },
                             onBack = { screen = Screen.Home },
+                        )
+
+                        Screen.Interface -> InterfaceScreen(
+                            statusBarMode = statusBarMode,
+                            navBarMode = navBarMode,
+                            onStatusBarMode = { picked ->
+                                statusBarMode = picked
+                                UiCustomization.setStatusBarMode(this@MainActivity, picked)
+                            },
+                            onNavBarMode = { picked ->
+                                navBarMode = picked
+                                UiCustomization.setNavBarMode(this@MainActivity, picked)
+                            },
+                            onBack = { screen = Screen.Settings },
                         )
 
                         is Screen.SilenceEdit -> SilenceEditorScreen(
@@ -1305,18 +1359,20 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                NavBar(
-                    onBack = {
-                        when (screen) {
-                            Screen.Home -> finish()
-                            Screen.MicroG, Screen.Themes, Screen.Wallpapers,
-                            Screen.OverlaySettings -> screen = Screen.Settings
-                            else -> screen = Screen.Home
-                        }
-                    },
-                    onHome = { screen = Screen.Home },
-                    onRecents = { screen = Screen.Apps },
-                )
+                if (navBarMode == UiCustomization.NavBarMode.CLASSIC) {
+                    NavBar(
+                        onBack = {
+                            when (screen) {
+                                Screen.Home -> finish()
+                                Screen.MicroG, Screen.Themes, Screen.Wallpapers,
+                                Screen.OverlaySettings, Screen.Interface -> screen = Screen.Settings
+                                else -> screen = Screen.Home
+                            }
+                        },
+                        onHome = { screen = Screen.Home },
+                        onRecents = { screen = Screen.Apps },
+                    )
+                }
             }
 
             if (running != null) {

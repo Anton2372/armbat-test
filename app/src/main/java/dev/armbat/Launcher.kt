@@ -1250,6 +1250,54 @@ private fun languageName(tag: String): String = when (tag) {
 }
 
 @Composable
+/** The status bar / nav bar choice screen (see UiCustomization). */
+@Composable
+fun InterfaceScreen(
+    statusBarMode: UiCustomization.StatusBarMode,
+    navBarMode: UiCustomization.NavBarMode,
+    onStatusBarMode: (UiCustomization.StatusBarMode) -> Unit,
+    onNavBarMode: (UiCustomization.NavBarMode) -> Unit,
+    onBack: () -> Unit,
+) {
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().background(HoloBlack)) {
+            HoloHeader(stringResource(R.string.interface_title), onBack)
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                SectionLabel(stringResource(R.string.section_status_bar))
+                SettingsRow(
+                    title = stringResource(R.string.status_bar_mode),
+                    summary = stringResource(statusBarModeLabel(statusBarMode)),
+                    onClick = {
+                        val values = UiCustomization.StatusBarMode.values()
+                        onStatusBarMode(values[(statusBarMode.ordinal + 1) % values.size])
+                    },
+                )
+                HoloDivider()
+                SectionLabel(stringResource(R.string.section_nav_bar))
+                SettingsRow(
+                    title = stringResource(R.string.nav_bar_mode),
+                    summary = stringResource(navBarModeLabel(navBarMode)),
+                    onClick = {
+                        val values = UiCustomization.NavBarMode.values()
+                        onNavBarMode(values[(navBarMode.ordinal + 1) % values.size])
+                    },
+                )
+            }
+        }
+    }
+}
+
+private fun statusBarModeLabel(mode: UiCustomization.StatusBarMode): Int = when (mode) {
+    UiCustomization.StatusBarMode.CLASSIC -> R.string.status_bar_classic
+    UiCustomization.StatusBarMode.SYSTEM -> R.string.status_bar_system
+    UiCustomization.StatusBarMode.HIDDEN -> R.string.status_bar_hidden
+}
+
+private fun navBarModeLabel(mode: UiCustomization.NavBarMode): Int = when (mode) {
+    UiCustomization.NavBarMode.CLASSIC -> R.string.nav_bar_classic
+    UiCustomization.NavBarMode.SYSTEM -> R.string.nav_bar_system
+}
+
 fun SettingsScreen(
     localeTag: String,
     logLevel: Int,
@@ -1279,6 +1327,7 @@ fun SettingsScreen(
     onAbout: () -> Unit,
     onTheme: () -> Unit,
     onWallpaper: () -> Unit,
+    onInterface: () -> Unit,
     touchSound: TouchSound.Mode,
     onTouchSound: (TouchSound.Mode) -> Unit,
     onBack: () -> Unit,
