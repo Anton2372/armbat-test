@@ -4205,6 +4205,13 @@ class GuestLauncher(
     }
 
     fun destroy() {
+        // The guest's lifecycle callbacks run on this thread, and an archive may
+        // block in one of them: Angry Birds Go waits on a network login in its
+        // onDestroy and never returns. endWorld() would then never run, and the
+        // window would stay frozen on its last frame for good. A watchdog on a
+        // thread of its own ends the process if the teardown does not finish:
+        // that is the same end the world gets on a clean close.
+        val watchdog = teardownWatchdog()
         displayListener?.let { listener ->
             runCatching {
                 val displays = host.getSystemService(DisplayManager::class.java)
@@ -4263,7 +4270,35 @@ class GuestLauncher(
         }
         // A session that never built a world leaves the process usable.
         releaseWorld()
+        // The teardown finished before the deadline: the watchdog must not end
+        // the process after this returns.
+        watchdog.interrupt()
         endWorld()
+    }
+
+    /**
+     * Ends the process if the guest's teardown blocks on this thread.
+     *
+     * The lifecycle callbacks are guest code and one of them may never return
+     * (Angry Birds Go blocks in onDestroy on a network login). This runs beside
+     * the teardown and kills the process if the teardown is still in progress
+     * after [TEARDOWN_WATCHDOG_MS]; [destroy] interrupts it on a normal finish.
+     */
+    private fun teardownWatchdog(): Thread {
+        val watchdog = Thread watchdog@{
+            try {
+                Thread.sleep(TEARDOWN_WATCHDOG_MS)
+            } catch (interrupted: InterruptedException) {
+                return@watchdog
+            }
+            ArmbatLog.w(TAG, "guest teardown still running after ${TEARDOWN_WATCHDOG_MS} ms; ending the world")
+            ArmbatLog.flush()
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }
+        watchdog.name = "armbat-teardown-watchdog"
+        watchdog.isDaemon = true
+        watchdog.start()
+        return watchdog
     }
 
     /** Sets the switch View and ViewRootImpl take from the target; false if it could not. */
@@ -5321,6 +5356,9 @@ class GuestLauncher(
         private var worldOwner: GuestLauncher? = null
         const val NATIVE_ACTIVITY = "android.app.NativeActivity"
         const val TELEPHONY_MANAGER = "android.telephony.TelephonyManager"
+        // How long the guest's teardown may run before the watchdog ends the
+        // process anyway (see teardownWatchdog).
+        const val TEARDOWN_WATCHDOG_MS = 10_000L
 
         /**
          * Whether the archive's activity derives from NativeActivity. The guest
