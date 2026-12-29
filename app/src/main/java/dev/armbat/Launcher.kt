@@ -491,7 +491,7 @@ private fun FolderTile(
  * folder has of its own rather than an app.
  */
 @Composable
-private fun FolderContextMenu(
+fun FolderContextMenu(
     folder: LauncherFolder,
     anchor: Rect,
     onRename: () -> Unit,
@@ -2119,6 +2119,7 @@ private fun navBarModeLabel(mode: UiCustomization.NavBarMode): Int = when (mode)
     UiCustomization.NavBarMode.SYSTEM -> R.string.nav_bar_system
 }
 
+@Composable
 fun SettingsScreen(
     localeTag: String,
     logLevel: Int,
