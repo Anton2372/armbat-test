@@ -2,7 +2,6 @@ package dev.armbat
 
 import android.content.Context
 import android.os.Process
-import android.os.SystemClock
 import com.android.tools.smali.dexlib2.DexFileFactory
 import com.android.tools.smali.dexlib2.dexbacked.DexBackedDexFile
 import com.android.tools.smali.dexlib2.Opcode
@@ -260,6 +259,9 @@ object GuestDex {
     private const val GL_SURFACE_VIEW_CLASS = "Landroid/opengl/GLSurfaceView;"
     private const val GL_SURFACE_VIEW_RENDERER = "Landroid/opengl/GLSurfaceView\$Renderer;"
     private const val UNITY_PLAYER_CLASS = "Lcom/unity3d/player/UnityPlayer;"
+    private const val GL_SURFACE_VIEW_CONFIG_CHOOSER =
+        "Landroid/opengl/GLSurfaceView\$EGLConfigChooser;"
+    private const val OBJECT_CLASS = "Ljava/lang/Object;"
     private const val GUEST_PRESENT = "Ldev/armbat/GuestPresent;"
 
     private const val WEBVIEW_CLASS = "Landroid/webkit/WebView;"
@@ -329,19 +331,14 @@ object GuestDex {
         }
     }
 
-    /**
-     * Deletes the builds nobody needs any more, and only those: a published key
-     * other than [keep] is stale, a temporary directory is stale once the
-     * process named in it is gone. A sibling that another process is building
-     * right now stays.
-     */
+    /** Deletes old keys and dead-owner temporaries, keeping [keep] and live builds. */
     private fun sweep(root: File, keep: File) {
         root.listFiles()?.forEach { sibling ->
             if (sibling == keep || sibling.name == LOCK_FILE) {
                 return@forEach
             }
             val owner = temporaryOwner(sibling)
-            if (owner != null && owner != Process.myPid() && File("/proc/$owner").exists()) {
+            if (owner != null && File("/proc/$owner").exists()) {
                 return@forEach
             }
             sibling.deleteRecursively()
@@ -376,41 +373,54 @@ object GuestDex {
         onStage: ((LaunchStage) -> Unit)? = null,
         legacyWebView: Boolean = false,
         legacySparseArrays: Boolean = false,
+        background: Boolean = false,
     ): List<File> {
         val apk = File(apkPath)
         val entries = dexEntries(apk)
         if (entries.isEmpty()) {
             return emptyList()
         }
-        onStage?.invoke(LaunchStage.DEX)
+        if (!background) {
+            onStage?.invoke(LaunchStage.DEX)
+        }
         val root = File(host.filesDir, "dex/${apk.nameWithoutExtension}")
         // The runtime writes the description of the emulated core here for
         // native readers; Java readers get the same file (see rules).
         val cpuInfo = File(host.codeCacheDir, "cpuinfo").absolutePath
         val key = cacheKey(packageName, data, obb, cpuInfo, entries, legacyWebView, legacySparseArrays)
-        return locked(root) {
-            val directory = File(root, key)
-            val names = entries.map { it.name }
-            val started = SystemClock.elapsedRealtime()
-            val hit = isComplete(directory, names)
-            if (hit) {
-                names.forEach { name ->
-                    val file = File(directory, name)
-                    if (file.canWrite()) {
-                        file.setReadOnly()
-                    }
-                }
-            } else {
+        val directory = File(root, key)
+        val names = entries.map { it.name }
+        if (background) {
+            // A prewarm runs in the launcher, which is backgrounded once the guest
+            // launches and then limited to a couple of little cores; the launch
+            // must not wait on it, so the lock covers only the publish step.
+            if (!locked(root) { isComplete(directory, names) }) {
                 build(
                     host, apk, packageName, data, obb, cpuInfo, root, directory, entries,
-                    onStage, legacyWebView, legacySparseArrays,
+                    null, legacyWebView, legacySparseArrays, background = true,
                 )
             }
-            val platform = platformDex(host)
-            (names + PLATFORM_DEX)
-                .sorted()
-                .map { name -> if (name == PLATFORM_DEX) platform else File(directory, name) }
+        } else {
+            locked(root) {
+                if (isComplete(directory, names)) {
+                    names.forEach { name ->
+                        val file = File(directory, name)
+                        if (file.canWrite()) {
+                            file.setReadOnly()
+                        }
+                    }
+                } else {
+                    build(
+                        host, apk, packageName, data, obb, cpuInfo, root, directory, entries,
+                        onStage, legacyWebView, legacySparseArrays,
+                    )
+                }
+            }
         }
+        val platform = platformDex(host)
+        return (names + PLATFORM_DEX)
+            .sorted()
+            .map { name -> if (name == PLATFORM_DEX) platform else File(directory, name) }
     }
 
     /**
@@ -498,7 +508,7 @@ object GuestDex {
         }
         // The same owner rule applies to classes extending GLSurfaceView.
         val glOwners = glSurfaceViewOwners
-            ?: resolveSubclassOwners(listOf(dex), GL_SURFACE_VIEW_CLASS)
+            ?: resolveGlSurfaceViewOwners(listOf(dex))
         val brokenReferences = mutableSetOf<String>()
         var unreadableMethods = 0
         val replacements = DEX_LOADER_REPLACEMENT +
@@ -1099,6 +1109,7 @@ object GuestDex {
         onStage: ((LaunchStage) -> Unit)?,
         legacyWebView: Boolean,
         legacySparseArrays: Boolean,
+        background: Boolean = false,
     ) {
         val names = entries.map { it.name }
         val temporary = File(root, ".tmp-${Process.myPid()}-${System.nanoTime()}")
@@ -1126,10 +1137,14 @@ object GuestDex {
                 emptySet()
             }
             val glSurfaceViewOwners =
-                collectSubclassOwners(allTargets, GL_SURFACE_VIEW_CLASS)
+                collectGlSurfaceViewOwners(allTargets)
             // The dex that decodes a bitmap need not be the one that reads it.
             val readsPixels = readsPixels(allTargets)
             for ((_, target) in targets) {
+                if (background && isComplete(directory, names)) {
+                    temporary.deleteRecursively()
+                    return
+                }
                 rewrite(
                     target, packageName, data, obb, cpuInfo, onStage, legacyWebView,
                     webViewOwners, glSurfaceViewOwners, legacySparseArrays, readsPixels,
@@ -1139,8 +1154,15 @@ object GuestDex {
             // The marker is written last: a crash in the middle leaves a
             // directory that the next launch deletes instead of loading.
             File(temporary, CACHE_MARKER).writeText("")
-            publish(host, temporary, directory, names)
-            sweep(root, directory)
+            if (background) {
+                locked(root) {
+                    publish(host, temporary, directory, names)
+                    sweep(root, directory)
+                }
+            } else {
+                publish(host, temporary, directory, names)
+                sweep(root, directory)
+            }
         } catch (error: Throwable) {
             temporary.deleteRecursively()
             throw error
@@ -1380,7 +1402,18 @@ object GuestDex {
             ImmutableMethodReference(
                 GUEST_PRESENT,
                 reference.name,
-                listOf(GL_SURFACE_VIEW_CLASS) + reference.parameterTypes,
+                listOf(OBJECT_CLASS) + reference.parameterTypes,
+                reference.returnType,
+            )
+        reference.name == "setEGLConfigChooser" &&
+            (reference.definingClass == GL_SURFACE_VIEW_CLASS ||
+                reference.definingClass in glSurfaceViewOwners) &&
+            reference.parameterTypes == listOf(GL_SURFACE_VIEW_CONFIG_CHOOSER) &&
+            reference.returnType.toString() == "V" ->
+            ImmutableMethodReference(
+                GUEST_PRESENT,
+                reference.name,
+                listOf(OBJECT_CLASS) + reference.parameterTypes,
                 reference.returnType,
             )
                     reference.name == "nativeRender" &&
@@ -1479,6 +1512,39 @@ object GuestDex {
             }
         }
         return resolveSubclassOwners(dexes, baseClass)
+    }
+
+    /** Also accepts interfaces whose every archive implementor is a GLSurfaceView subclass. */
+    private fun collectGlSurfaceViewOwners(files: List<File>): Set<String> {
+        val dexes = ArrayList<DexFile>(files.size)
+        for (file in files) {
+            try {
+                dexes += loadDex(file)
+            } catch (error: Exception) {
+                // The rewrite of that file reports the unreadable dex itself.
+            }
+        }
+        return resolveGlSurfaceViewOwners(dexes)
+    }
+
+    /** Subclasses of GLSurfaceView plus interfaces they alone implement. */
+    private fun resolveGlSurfaceViewOwners(dexes: Iterable<DexFile>): Set<String> {
+        val owners = resolveSubclassOwners(dexes, GL_SURFACE_VIEW_CLASS)
+        val implementors = HashMap<String, MutableSet<String>>()
+        for (dex in dexes) {
+            for (classDef in dex.classes) {
+                for (iface in classDef.interfaces) {
+                    implementors.getOrPut(iface) { HashSet() } += classDef.type
+                }
+            }
+        }
+        val result = HashSet(owners)
+        for ((iface, types) in implementors) {
+            if (types.isNotEmpty() && types.all { it in owners }) {
+                result += iface
+            }
+        }
+        return result
     }
 
     private fun resolveSubclassOwners(

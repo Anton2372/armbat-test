@@ -1472,6 +1472,7 @@ class GuestLauncher(
             child.scaleY = factor
             child.translationX = shiftX
             child.translationY = shiftY
+            GuestNatives.imageDownscaled(factor < 1f)
             ArmbatLog.i(TAG, "guest surface ${virtualWidth}x$virtualHeight at ${factor}x, shift $shiftX,$shiftY")
             // The guest's window is the host window re-laid out: a real change
             // in the frame's own size is the activity's onNativeWindowResized
