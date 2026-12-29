@@ -31,7 +31,6 @@ public class BaseInputConnection implements InputConnection {
     private final InputConnection delegate;
 
     public BaseInputConnection(View targetView, boolean fullEditor) {
-        note("BaseInputConnection(View, " + fullEditor + ")");
         // The archive's own connection is a non-editor one (fullEditor=false):
         // its engine reads the keyboard from its activity, not from an Editable.
         // An IME treats a non-editor connection as not editable and never
@@ -41,7 +40,6 @@ public class BaseInputConnection implements InputConnection {
     }
 
     public BaseInputConnection(Editable editable, boolean fullEditor) {
-        note("BaseInputConnection(Editable, " + fullEditor + ")");
         delegate = createReal(Editable.class, editable, true);
     }
 
@@ -56,25 +54,14 @@ public class BaseInputConnection implements InputConnection {
         }
     }
 
-    private static void note(String message) {
-        try {
-            Class<?> relay = Class.forName("dev.armbat.GuestIme");
-            relay.getMethod("note", String.class).invoke(null, message);
-        } catch (Throwable error) {
-            android.util.Log.i("ArmbatIme", message);
-        }
-    }
-
     private static void committedText(CharSequence text) {
         if (text == null || text.length() == 0) {
             return;
         }
-        note("commitText \"" + text + "\"");
         try {
             Class<?> relay = Class.forName("dev.armbat.GuestIme");
             relay.getMethod("committedText", CharSequence.class).invoke(null, text);
-        } catch (Throwable error) {
-            note("commitText relay failed: " + error);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -82,23 +69,15 @@ public class BaseInputConnection implements InputConnection {
         if (event == null) {
             return;
         }
-        note("sendKeyEvent " + event.getKeyCode());
         try {
             Class<?> relay = Class.forName("dev.armbat.GuestIme");
             relay.getMethod("key", KeyEvent.class).invoke(null, event);
-        } catch (Throwable error) {
-            note("sendKeyEvent relay failed: " + error);
+        } catch (Throwable ignored) {
         }
     }
 
-    private static boolean notedReads;
-
     @Override
     public CharSequence getTextBeforeCursor(int n, int flags) {
-        if (!notedReads) {
-            notedReads = true;
-            note("getTextBeforeCursor (the IME is reading this connection)");
-        }
         return delegate == null ? null : delegate.getTextBeforeCursor(n, flags);
     }
 

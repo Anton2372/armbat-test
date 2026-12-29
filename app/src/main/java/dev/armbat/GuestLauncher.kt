@@ -1355,7 +1355,6 @@ class GuestLauncher(
         private var observing: ViewTreeObserver? = null
         private var initialLayoutDone = false
         private var overlay: PerfOverlayView? = null
-        private var overlayParams: WindowManager.LayoutParams? = null
         private var overlayActive = false
         private var announcedWidth = 0
         private var announcedHeight = 0
@@ -1380,53 +1379,21 @@ class GuestLauncher(
             val view = overlay ?: return
             if (view.parent != null) return
             val token = windowToken ?: return
+            // A panel of its own so the archive's surfaces cannot cover it, but
+            // only as large as the panel itself: a full-screen not-touchable
+            // window above the system keyboard blocks every touch on it.
             val params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
                 PixelFormat.TRANSLUCENT,
             )
             params.token = token
-            if (Build.VERSION.SDK_INT >= 30) {
-                params.fitInsetsTypes = 0
-                params.layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            }
-            overlayParams = params
+            params.gravity = android.view.Gravity.TOP or android.view.Gravity.START
             runCatching { windowManager()?.addView(view, params) }
                 .onFailure { ArmbatLog.w(TAG, "perf overlay window: $it") }
-        }
-
-        /**
-         * Keeps the overlay's own window out of the soft keyboard's way.
-         *
-         * The overlay is a panel window of its own so the archive's surfaces
-         * cannot cover it, and it is a full-screen one so the panel can be drawn
-         * anywhere. While the keyboard is up, a full-screen not-touchable panel
-         * above the IME is an untrusted occlusion: the system blocks every touch
-         * on the keyboard -- its keys do not even light up -- and says the app is
-         * not optimized for the platform. The window is shrunk to the room above
-         * the keyboard instead, so it never sits over the IME. A window without
-         * its own size, or one that is not shown, needs nothing.
-         */
-        fun setOverlayKeyboardLift(lift: Int) {
-            val params = overlayParams ?: return
-            val height = if (lift > 0) {
-                context.resources.displayMetrics.heightPixels - lift
-            } else {
-                WindowManager.LayoutParams.MATCH_PARENT
-            }
-            if (params.height == height) {
-                return
-            }
-            params.height = height
-            overlay?.let { view ->
-                runCatching { windowManager()?.updateViewLayout(view, params) }
-                    .onFailure { ArmbatLog.w(TAG, "perf overlay keyboard: $it") }
-            }
         }
 
         private fun windowManager(): WindowManager? =
@@ -3504,21 +3471,17 @@ class GuestLauncher(
                             WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM,
                     )
                 }
-                // The overlay's own panel window must not cover the keyboard
-                // (see setOverlayKeyboardLift): a full-screen not-touchable
-                // window above the IME blocks every touch on it.
-                hosted?.frame?.setOverlayKeyboardLift(lift)
                 // Moved, not shrunk: a resized frame takes the guest's surface
-                // down, and a native engine (MCPE) stays black after that.
-                hosted?.frame?.translationY = -lift.toFloat()
+                // down, and a native engine (MCPE) stays black after that. Half
+                // the keyboard: the middle of the archive -- where a text field
+                // usually is -- stays in the strip above the keyboard, while a
+                // full lift pushes it off the top.
+                hosted?.frame?.translationY = -(lift / 2).toFloat()
                 // Only a change is logged: the listener fires on every inset
                 // dispatch, and the keyboard animation alone would flood the
                 // log with identical lines.
                 ArmbatLog.i(TAG, "ime=$ime bars=$bars lift=$lift")
                 ArmbatLog.i(TAG, "guest surface lifted $lift px for the keyboard")
-                // Who holds the key focus decides whether the archive reads the
-                // keyboard's keys from its input queue or a view eats them first.
-                logImeFocus(root)
                 // The keyboard takes the surface down and the platform does not
                 // always hand a fresh one back. The container's own state is
                 // the truth here: while it says the archive has no window, the
@@ -3534,50 +3497,6 @@ class GuestLauncher(
             }
             insets
         }
-    }
-
-    /**
-     * Records who owns the key focus while the keyboard is up.
-     *
-     * A focused editor consumes the keyboard's keys before the activity ever
-     * sees them, so the archive's input queue stays empty; this prints the view
-     * that holds the focus and the editors in the tree.
-     */
-    private fun logImeFocus(root: View) {
-        val focus = host.window.currentFocus
-        val editorClasses = LinkedHashSet<String>()
-        var editors = 0
-        fun walk(view: View) {
-            if (view.onCheckIsTextEditor()) {
-                editors++
-                editorClasses.add(view.javaClass.name)
-            }
-            if (view is ViewGroup) {
-                for (index in 0 until view.childCount) {
-                    walk(view.getChildAt(index))
-                }
-            }
-        }
-        walk(root)
-        ArmbatLog.i(
-            TAG,
-            "ime focus=${focus?.javaClass?.name} editor=${focus?.onCheckIsTextEditor()} " +
-                "editorsInTree=$editors editorClasses=$editorClasses",
-        )
-        val attributes = host.window.attributes
-        ArmbatLog.i(
-            TAG,
-            "ime window: type=${attributes.type} flags=0x${Integer.toHexString(attributes.flags)} " +
-                "softInput=0x${Integer.toHexString(attributes.softInputMode)} " +
-                "token=${host.window.decorView.windowToken != null} " +
-                "focusable=${host.window.decorView.isFocusable}",
-        )
-        val imm = host.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
-        ArmbatLog.i(
-            TAG,
-            "ime state: active=${imm?.isActive} accepting=${imm?.isAcceptingText} " +
-                "fullscreen=${imm?.isFullscreenMode}",
-        )
     }
 
     /**

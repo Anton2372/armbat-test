@@ -515,6 +515,36 @@ class PerfOverlayView(
         }
     }
 
+    /**
+     * A panel-sized view, not a full-screen one.
+     *
+     * The panel is shown in a window of its own (see GuestFrame.showOverlayWindow),
+     * and a full-screen window sits over the system keyboard: Android 15 blocks
+     * every touch on a not-touchable window above the IME, so the keypad's keys
+     * do not even light up. Sized to the panel, the window never reaches the
+     * keyboard.
+     */
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val padding = dp(5f)
+        val bigHeight = bigPaint.fontMetrics.bottom - bigPaint.fontMetrics.top
+        val headerHeight = if (showFps) max(bigHeight, rightLineHeight * 2f) else 0f
+        val graphHeight = GRAPH_HEIGHT_DP * density
+        var rows = 0
+        if (showAverage && !showFps) rows++
+        if (showCpu) rows++
+        if (showRam) rows++
+        if (hasGpu) rows++
+        if (showBattery) rows++
+        if (showDisplay) rows++
+        var height = dp(6f) + padding
+        if (showDevice) height += rowHeight * 2f
+        height += headerHeight + dp(1.5f) + dp(3f)
+        if (showFrameTime) height += rowHeight + dp(1f)
+        height += graphHeight + dp(3f) + rows * rowHeight + padding + dp(6f)
+        val width = max(dp(232f), dp(40f))
+        setMeasuredDimension(width.toInt(), height.toInt())
+    }
+
     override fun onDraw(canvas: Canvas) {
         val viewWidth = width.toFloat()
         val viewHeight = height.toFloat()

@@ -351,15 +351,7 @@ class GuestActivity : ComponentActivity() {
         // A native activity reads every key of its window -- the characters a
         // soft keyboard sends for a field that is not an editor included -- from
         // the input queue, and the view tree never sees them (see GuestLauncher.key).
-        val consumed = guest.key(event)
-        ArmbatLog.i(
-            TAG,
-            "key: code=${event.keyCode} action=${event.action} repeat=${event.repeatCount} " +
-                "scan=${event.scanCode} unicode=${event.unicodeChar} device=${event.deviceId} " +
-                "source=0x${Integer.toHexString(event.source)} consumed=$consumed " +
-                "focus=${window.currentFocus?.javaClass?.name}",
-        )
-        if (consumed) {
+        if (guest.key(event)) {
             return true
         }
         return super.dispatchKeyEvent(event)
