@@ -30,8 +30,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.sp
 import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Every colour the launcher paints comes from a palette. Adding a theme means
@@ -386,6 +389,74 @@ object UiCustomization {
         }
         target.isFile && target.length() > 0L
     }.getOrDefault(false)
+}
+
+/**
+ * A folder of the home screen, in the shape the platform of the era kept it:
+ * a name and the packages of the apps it holds. The apps themselves stay in
+ * the library; a folder only decides where the home grid draws them.
+ */
+data class LauncherFolder(
+    val id: String,
+    val name: String,
+    val packages: List<String>,
+)
+
+/**
+ * The home screen's folders, kept as JSON next to the other shell choices.
+ *
+ * A folder is a name and a list of package names, so the whole structure is
+ * one string in the same preferences file the theme and wallpaper live in. The
+ * order of the array is the order the folders are drawn in.
+ */
+object LauncherFolders {
+    private const val PREFS = "armbat_ui"
+    private const val KEY_FOLDERS = "folders"
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun load(context: Context): List<LauncherFolder> {
+        val raw = prefs(context).getString(KEY_FOLDERS, null) ?: return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            val folders = mutableListOf<LauncherFolder>()
+            for (index in 0 until array.length()) {
+                val obj = array.optJSONObject(index) ?: continue
+                val id = obj.optString("id")
+                val name = obj.optString("name")
+                if (id.isEmpty() || name.isEmpty()) continue
+                val packages = mutableListOf<String>()
+                val list = obj.optJSONArray("packages")
+                if (list != null) {
+                    for (position in 0 until list.length()) {
+                        val packageName = list.optString(position)
+                        if (packageName.isNotEmpty()) packages += packageName
+                    }
+                }
+                folders += LauncherFolder(id, name, packages)
+            }
+            folders
+        }.getOrDefault(emptyList())
+    }
+
+    fun save(context: Context, folders: List<LauncherFolder>) {
+        val array = JSONArray()
+        for (folder in folders) {
+            val packages = JSONArray()
+            folder.packages.forEach { packages.put(it) }
+            array.put(
+                JSONObject()
+                    .put("id", folder.id)
+                    .put("name", folder.name)
+                    .put("packages", packages),
+            )
+        }
+        prefs(context).edit().putString(KEY_FOLDERS, array.toString()).apply()
+    }
+
+    /** A stable identity for a new folder; only the container reads it. */
+    fun newId(): String = UUID.randomUUID().toString()
 }
 
 val LocalArmbatTheme = staticCompositionLocalOf { ArmbatThemes.default }

@@ -253,6 +253,28 @@
     <string name="delete_confirm_detail">%1$s будет удалён из библиотеки. Данные и сохранения останутся на устройстве.</string>
     <string name="shortcut_title">Иконка на рабочем столе</string>
     <string name="shortcut_unsupported">Системный лаунчер не поддерживает закрепление иконок.</string>
+
+    <!-- Папки на главном экране. -->
+    <string name="menu_add_to_folder">Добавить в папку</string>
+    <string name="menu_new_folder">Создать папку</string>
+    <string name="folder_choose_title">Добавить в папку</string>
+    <string name="folder_create_title">Новая папка</string>
+    <string name="folder_rename_title">Переименовать папку</string>
+    <string name="folder_name_hint">Название папки</string>
+    <string name="folder_default_name">Папка</string>
+    <string name="folder_rename">Переименовать</string>
+    <string name="folder_delete">Удалить папку</string>
+    <string name="folder_delete_title">Удалить папку?</string>
+    <string name="folder_delete_detail">Игры из папки вернутся на главный экран. Ничего не удаляется.</string>
+    <string name="folder_remove">Убрать из папки</string>
+    <string name="folder_empty">Папка пуста</string>
+    <string name="folder_close">Закрыть</string>
+    <plurals name="folder_app_count">
+        <item quantity="one">%d игра</item>
+        <item quantity="few">%d игры</item>
+        <item quantity="many">%d игр</item>
+        <item quantity="other">%d игр</item>
+    </plurals>
     <string name="fps_counter">Счётчик FPS</string>
     <string name="focus_pause">Пауза при потере фокуса</string>
     <string name="focus_pause_hint">Ставит игру на паузу при шторке и скриншоте</string>

@@ -473,6 +473,21 @@ class MainActivity : ComponentActivity() {
         var menuAnchor by remember { mutableStateOf(Rect.Zero) }
         // The archive a confirmation is being asked about; null is no question.
         var deleteApp by remember { mutableStateOf<ApkInfo?>(null) }
+        // The home screen's folders and the overlays that edit them. A folder is
+        // held by identity only: the dialog and the menu read the live list, so
+        // renaming or emptying one updates what is already on screen.
+        var folders by remember { mutableStateOf(LauncherFolders.load(context)) }
+        var openFolderId by remember { mutableStateOf<String?>(null) }
+        var folderMenuId by remember { mutableStateOf<String?>(null) }
+        var folderMenuAnchor by remember { mutableStateOf(Rect.Zero) }
+        var folderToDelete by remember { mutableStateOf<LauncherFolder?>(null) }
+        // The name field in flight: a brand new folder (seeded with the app it
+        // was created from, or empty) or a rename of an existing one.
+        var creatingFolder by remember { mutableStateOf(false) }
+        var createFolderSeed by remember { mutableStateOf<ApkInfo?>(null) }
+        var renamingFolderId by remember { mutableStateOf<String?>(null) }
+        // The archive a "add to folder" chooser is choosing a folder for.
+        var addToFolderApp by remember { mutableStateOf<ApkInfo?>(null) }
         var launchError by remember { mutableStateOf("") }
         var waitingForPermission by remember { mutableStateOf<ApkInfo?>(null) }
         var localeTag by remember { mutableStateOf(AppLocale.current(context)) }
@@ -697,6 +712,69 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+
+        /**
+         * The folders are one structure, so every edit writes the whole list
+         * back: the change is applied to the in-memory copy and persisted in the
+         * same step, and the screens that read the list recompose.
+         */
+        fun updateFolders(updated: List<LauncherFolder>) {
+            folders = updated
+            LauncherFolders.save(context, updated)
+        }
+
+        fun createFolder(name: String, seed: ApkInfo?) {
+            // An app lives in one folder at a time, so seeding a new one moves
+            // it out of whatever folder held it before.
+            val packageName = seed?.packageName
+            val base = if (packageName != null) {
+                folders.map { it.copy(packages = it.packages - packageName) }
+            } else {
+                folders
+            }
+            val folder = LauncherFolder(
+                id = LauncherFolders.newId(),
+                name = name,
+                packages = listOfNotNull(packageName),
+            )
+            updateFolders(base + folder)
+        }
+
+        fun renameFolder(id: String, name: String) {
+            updateFolders(folders.map { if (it.id == id) it.copy(name = name) else it })
+        }
+
+        fun deleteFolder(id: String) {
+            updateFolders(folders.filterNot { it.id == id })
+        }
+
+        fun addAppToFolder(id: String, app: ApkInfo) {
+            updateFolders(
+                folders.map {
+                    if (it.id == id) {
+                        if (app.packageName in it.packages) {
+                            it
+                        } else {
+                            it.copy(packages = it.packages + app.packageName)
+                        }
+                    } else {
+                        it.copy(packages = it.packages - app.packageName)
+                    }
+                },
+            )
+        }
+
+        fun removeAppFromFolder(id: String, app: ApkInfo) {
+            updateFolders(
+                folders.map {
+                    if (it.id == id) {
+                        it.copy(packages = it.packages - app.packageName)
+                    } else {
+                        it
+                    }
+                },
+            )
         }
 
         permission = rememberLauncherForActivityResult(
@@ -1046,16 +1124,20 @@ class MainActivity : ComponentActivity() {
         }
 
         val filtering = query.isNotBlank()
-        val visible = remember(apps, query) {
-            if (!filtering) {
-                apps
-            } else {
-                apps.filter {
+        // An app a folder holds is drawn inside that folder, not on the grid; a
+        // search still reaches every app, folders or not.
+        val folderPackages = remember(folders) { folders.flatMap { it.packages }.toSet() }
+        val visible = remember(apps, query, filtering, folderPackages) {
+            when {
+                filtering -> apps.filter {
                     it.label.contains(query, ignoreCase = true) ||
                         it.packageName.contains(query, ignoreCase = true)
                 }
+
+                else -> apps.filterNot { it.packageName in folderPackages }
             }
         }
+        val appsByPackage = remember(apps) { apps.associateBy { it.packageName } }
 
         BackHandler(enabled = screen != Screen.Home) {
             screen = when (val current = screen) {
@@ -1070,6 +1152,19 @@ class MainActivity : ComponentActivity() {
         // A running copy is the newest thing on screen, so the back key stops it
         // before it dismisses anything underneath.
         BackHandler(enabled = dataPercent >= 0) { dataJob?.cancel() }
+        // The folder overlays are the newest surface of the home screen, so they
+        // answer the back key before the screen underneath does. They are
+        // registered innermost-first, so the last one added (the name field that
+        // can sit over an open folder) has the highest priority.
+        BackHandler(enabled = openFolderId != null) { openFolderId = null }
+        BackHandler(enabled = folderMenuId != null) { folderMenuId = null }
+        BackHandler(enabled = folderToDelete != null) { folderToDelete = null }
+        BackHandler(enabled = addToFolderApp != null) { addToFolderApp = null }
+        BackHandler(enabled = creatingFolder || renamingFolderId != null) {
+            creatingFolder = false
+            createFolderSeed = null
+            renamingFolderId = null
+        }
 
         val selectedTheme = ArmbatThemes.resolve(themeId)
         ArmbatThemeProvider(theme = selectedTheme, wallpaper = wallpaperChoice) {
@@ -1103,6 +1198,10 @@ class MainActivity : ComponentActivity() {
                     when (val current = screen) {
                         Screen.Home -> HomeScreen(
                             apps = visible,
+                            folders = if (filtering) emptyList() else folders,
+                            folderApps = { folder ->
+                                folder.packages.mapNotNull { appsByPackage[it] }
+                            },
                             loading = storageReady && !listed,
                             filtering = filtering,
                             query = query,
@@ -1114,6 +1213,15 @@ class MainActivity : ComponentActivity() {
                             onMenu = { app, anchor ->
                                 menuAnchor = anchor
                                 menuApp = app
+                            },
+                            onFolderOpen = { openFolderId = it.id },
+                            onFolderMenu = { folder, anchor ->
+                                folderMenuAnchor = anchor
+                                folderMenuId = folder.id
+                            },
+                            onCreateFolder = {
+                                createFolderSeed = null
+                                creatingFolder = true
                             },
                             onAddApk = { picker.launch(arrayOf("*/*")) },
                             onAddData = { dataPicker.launch(arrayOf("*/*")) },
@@ -1316,6 +1424,20 @@ class MainActivity : ComponentActivity() {
                         AppContextMenu(
                             app = app,
                             anchor = menuAnchor,
+                            onAddToFolder = {
+                                // With no folder to pick from, the only way to
+                                // obey the request is to make one.
+                                if (folders.isEmpty()) {
+                                    createFolderSeed = app
+                                    creatingFolder = true
+                                } else {
+                                    addToFolderApp = app
+                                }
+                            },
+                            onNewFolder = {
+                                createFolderSeed = app
+                                creatingFolder = true
+                            },
                             onInfo = { screen = Screen.Details(app) },
                             onSettings = { screen = Screen.PackageSettings(app) },
                             onShortcut = { pinShortcut(app) },
@@ -1337,6 +1459,13 @@ class MainActivity : ComponentActivity() {
                                     busy = true
                                     withContext(Dispatchers.IO) { library.delete(app) }
                                     busy = false
+                                    // A folder must not keep pointing at a file
+                                    // that is gone.
+                                    updateFolders(
+                                        folders.map {
+                                            it.copy(packages = it.packages - app.packageName)
+                                        },
+                                    )
                                     // Every screen that names the archive is
                                     // about a file that no longer exists.
                                     screen = Screen.Home
@@ -1382,6 +1511,101 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
+                    // The open folder reads the live list, so an app pulled out
+                    // of it leaves the grid at once, and a folder that was
+                    // deleted underneath simply stops being drawn.
+                    openFolderId?.let { id ->
+                        folders.firstOrNull { it.id == id }?.let { folder ->
+                            FolderDialog(
+                                folder = folder,
+                                apps = folder.packages.mapNotNull { appsByPackage[it] },
+                                onLaunch = {
+                                    openFolderId = null
+                                    run(it)
+                                },
+                                onRemove = { removeAppFromFolder(id, it) },
+                                onRename = { renamingFolderId = id },
+                                onDelete = { folderToDelete = folder },
+                                onDismiss = { openFolderId = null },
+                            )
+                        }
+                    }
+
+                    folderMenuId?.let { id ->
+                        folders.firstOrNull { it.id == id }?.let { folder ->
+                            FolderContextMenu(
+                                folder = folder,
+                                anchor = folderMenuAnchor,
+                                onRename = { renamingFolderId = id },
+                                onDelete = { folderToDelete = folder },
+                                onDismiss = { folderMenuId = null },
+                            )
+                        }
+                    }
+
+                    folderToDelete?.let { folder ->
+                        ConfirmDialog(
+                            title = context.getString(R.string.folder_delete_title),
+                            text = context.getString(R.string.folder_delete_detail),
+                            confirm = context.getString(R.string.folder_delete),
+                            onConfirm = {
+                                folderToDelete = null
+                                openFolderId = null
+                                deleteFolder(folder.id)
+                            },
+                            onDismiss = { folderToDelete = null },
+                        )
+                    }
+
+                    // Which existing folder a held app joins.
+                    addToFolderApp?.let { app ->
+                        ChoiceDialog(
+                            title = context.getString(R.string.folder_choose_title),
+                            options = folders.map { it.id to it.name },
+                            selected = "",
+                            onPick = { id ->
+                                addToFolderApp = null
+                                addAppToFolder(id, app)
+                            },
+                            onDismiss = { addToFolderApp = null },
+                        )
+                    }
+
+                    // One name field for both a new folder and a rename.
+                    if (creatingFolder || renamingFolderId != null) {
+                        val renaming = renamingFolderId?.let { id ->
+                            folders.firstOrNull { it.id == id }
+                        }
+                        TextInputDialog(
+                            title = context.getString(
+                                if (renaming != null) {
+                                    R.string.folder_rename_title
+                                } else {
+                                    R.string.folder_create_title
+                                },
+                            ),
+                            initial = renaming?.name
+                                ?: context.getString(R.string.folder_default_name),
+                            confirmLabel = context.getString(R.string.ok),
+                            onConfirm = { name ->
+                                val id = renamingFolderId
+                                if (id != null) {
+                                    renameFolder(id, name)
+                                } else {
+                                    createFolder(name, createFolderSeed)
+                                }
+                                creatingFolder = false
+                                createFolderSeed = null
+                                renamingFolderId = null
+                            },
+                            onDismiss = {
+                                creatingFolder = false
+                                createFolderSeed = null
+                                renamingFolderId = null
+                            },
+                        )
+                    }
+
                     // An alert of the updater (a failed download, a missing
                     // install permission) has to be readable over the offer that
                     // caused it, so it is drawn last.
@@ -1399,11 +1623,18 @@ class MainActivity : ComponentActivity() {
                         accent = navAccent,
                         background = navBackground,
                         onBack = {
-                            when (screen) {
-                                Screen.Home -> finish()
-                                Screen.MicroG, Screen.Themes, Screen.Wallpapers,
-                                Screen.OverlaySettings, Screen.Interface -> screen = Screen.Settings
-                                else -> screen = Screen.Home
+                            when {
+                                // A folder overlay on the home screen answers the
+                                // drawn back key before the activity does.
+                                openFolderId != null -> openFolderId = null
+                                else -> when (screen) {
+                                    Screen.Home -> finish()
+                                    Screen.MicroG, Screen.Themes, Screen.Wallpapers,
+                                    Screen.OverlaySettings, Screen.Interface ->
+                                        screen = Screen.Settings
+
+                                    else -> screen = Screen.Home
+                                }
                             }
                         },
                         onHome = { screen = Screen.Home },

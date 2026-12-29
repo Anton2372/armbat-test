@@ -255,6 +255,26 @@
     <string name="delete_confirm_detail">%1$s is removed from the library. Its data and saves stay on the device.</string>
     <string name="shortcut_title">Home screen shortcut</string>
     <string name="shortcut_unsupported">The system launcher does not support pinned shortcuts.</string>
+
+    <!-- Folders on the home screen. -->
+    <string name="menu_add_to_folder">Add to folder</string>
+    <string name="menu_new_folder">Create folder</string>
+    <string name="folder_choose_title">Add to folder</string>
+    <string name="folder_create_title">New folder</string>
+    <string name="folder_rename_title">Rename folder</string>
+    <string name="folder_name_hint">Folder name</string>
+    <string name="folder_default_name">Folder</string>
+    <string name="folder_rename">Rename</string>
+    <string name="folder_delete">Delete folder</string>
+    <string name="folder_delete_title">Delete folder?</string>
+    <string name="folder_delete_detail">The apps in this folder return to the home screen. Nothing is deleted.</string>
+    <string name="folder_remove">Remove from folder</string>
+    <string name="folder_empty">This folder is empty</string>
+    <string name="folder_close">Close</string>
+    <plurals name="folder_app_count">
+        <item quantity="one">%d app</item>
+        <item quantity="other">%d apps</item>
+    </plurals>
     <string name="fps_counter">FPS counter</string>
     <string name="focus_pause">Pause on focus loss</string>
     <string name="focus_pause_hint">Pauses the game under the notification shade and screenshots</string>

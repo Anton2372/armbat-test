@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -100,6 +101,15 @@ import kotlin.math.roundToInt
 private const val COLUMNS = 4
 private const val ROWS = 4
 private const val ITEMS_PER_PAGE = COLUMNS * ROWS
+
+/**
+ * One cell of the home grid: an application, or a folder drawn over the apps it
+ * holds. The grid is a flat list of these, so folders and apps page together.
+ */
+private sealed interface HomeEntry {
+    data class App(val app: ApkInfo) : HomeEntry
+    data class Folder(val folder: LauncherFolder) : HomeEntry
+}
 
 /**
  * The wallpaper of the reference launcher, rebuilt as gradients: a near-black
@@ -291,6 +301,8 @@ private class MenuEntry(val label: String, val onClick: () -> Unit)
 fun AppContextMenu(
     app: ApkInfo,
     anchor: Rect,
+    onAddToFolder: () -> Unit,
+    onNewFolder: () -> Unit,
     onInfo: () -> Unit,
     onSettings: () -> Unit,
     onShortcut: () -> Unit,
@@ -298,6 +310,8 @@ fun AppContextMenu(
     onDismiss: () -> Unit,
 ) {
     val entries = listOf(
+        MenuEntry(stringResource(R.string.menu_add_to_folder), onAddToFolder),
+        MenuEntry(stringResource(R.string.menu_new_folder), onNewFolder),
         MenuEntry(stringResource(R.string.menu_delete), onDelete),
         MenuEntry(stringResource(R.string.menu_info), onInfo),
         MenuEntry(stringResource(R.string.settings), onSettings),
@@ -380,9 +394,452 @@ private class ContextMenuPosition(private val anchor: Rect) : PopupPositionProvi
     }
 }
 
+/** A folder silhouette, in the flat single-colour shape the era drew icons in. */
+@Composable
+internal fun FolderIcon(modifier: Modifier = Modifier) {
+    val color = HoloText
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.08f, h * 0.30f)
+            lineTo(w * 0.40f, h * 0.30f)
+            lineTo(w * 0.48f, h * 0.19f)
+            lineTo(w * 0.92f, h * 0.19f)
+            lineTo(w * 0.92f, h * 0.82f)
+            lineTo(w * 0.08f, h * 0.82f)
+            close()
+        }
+        drawPath(path, color)
+    }
+}
+
+/** The mini preview of a folder's contents: up to four icons over a rounded plate. */
+@Composable
+private fun FolderPreview(apps: List<ApkInfo>, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(6.dp)
+    Box(
+        modifier
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.12f))
+            .border(1.dp, HoloText.copy(alpha = 0.35f), shape)
+            .padding(3.dp),
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            for (row in 0 until 2) {
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    for (column in 0 until 2) {
+                        Box(
+                            Modifier.weight(1f).fillMaxHeight(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            apps.getOrNull(row * 2 + column)?.let { app ->
+                                AppIcon(app, Modifier.size(17.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * A folder drawn as a home tile: the preview of its contents and the name
+ * underneath, the same shape [LauncherTile] uses for an application.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FolderTile(
+    folder: LauncherFolder,
+    preview: List<ApkInfo>,
+    onOpen: () -> Unit,
+    onMenu: (Rect) -> Unit,
+) {
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { bounds = it.boundsInWindow() }
+            .combinedClickable(
+                onClick = withTouchSound(onOpen),
+                onLongClick = { onMenu(bounds) },
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        FolderPreview(preview, Modifier.size(48.dp))
+        Spacer(Modifier.height(2.dp))
+        Text(
+            folder.name,
+            color = HoloText,
+            fontSize = 12.sp,
+            lineHeight = 14.sp,
+            fontWeight = FontWeight.Normal,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = TextStyle(
+                shadow = Shadow(Color.Black.copy(alpha = 0.85f), Offset(0f, 2f), 3f),
+            ),
+        )
+    }
+}
+
+/**
+ * The menu a held folder tile opens: its name on top, then the two things a
+ * folder has of its own rather than an app.
+ */
+@Composable
+private fun FolderContextMenu(
+    folder: LauncherFolder,
+    anchor: Rect,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val entries = listOf(
+        MenuEntry(stringResource(R.string.folder_rename), onRename),
+        MenuEntry(stringResource(R.string.folder_delete), onDelete),
+    )
+    Popup(
+        popupPositionProvider = ContextMenuPosition(anchor),
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = true),
+    ) {
+        Column(
+            Modifier
+                .width(232.dp)
+                .kitKatPopup()
+                .padding(vertical = 6.dp),
+        ) {
+            Text(
+                folder.name,
+                color = HoloDim,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(
+                    start = 14.dp,
+                    end = 14.dp,
+                    top = 6.dp,
+                    bottom = 6.dp,
+                ),
+            )
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .ninePatchBackground(rememberNinePatch(R.drawable.list_divider_holo_dark)),
+            )
+            for (entry in entries) {
+                Text(
+                    entry.label,
+                    color = HoloText,
+                    fontSize = 15.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .kitKatClickable {
+                            onDismiss()
+                            entry.onClick()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                )
+            }
+        }
+    }
+}
+
+/** One icon inside an open folder: a tap launches it, a hold offers to pull it out. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FolderEntryTile(
+    app: ApkInfo,
+    onLaunch: () -> Unit,
+    onMenu: (Rect) -> Unit,
+) {
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .height(88.dp)
+            .onGloballyPositioned { bounds = it.boundsInWindow() }
+            .combinedClickable(
+                onClick = withTouchSound(onLaunch),
+                onLongClick = { onMenu(bounds) },
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        AppIcon(app, Modifier.size(40.dp))
+        Spacer(Modifier.height(3.dp))
+        Text(
+            app.label,
+            color = HoloText,
+            fontSize = 11.sp,
+            lineHeight = 13.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * An open folder: the Holo panel of the era, its name as the title, the apps it
+ * holds in a grid, and the three things a folder can do with itself. A tap on
+ * an app runs it; a hold on one offers to move it back to the home grid.
+ */
+@Composable
+fun FolderDialog(
+    folder: LauncherFolder,
+    apps: List<ApkInfo>,
+    onLaunch: (ApkInfo) -> Unit,
+    onRemove: (ApkInfo) -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var menuApp by remember { mutableStateOf<ApkInfo?>(null) }
+    var menuAnchor by remember { mutableStateOf(Rect.Zero) }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.65f))
+            .scrim(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .width(300.dp)
+                .kitKatDialog(),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .kitKatClickable(onClick = onRename)
+                    .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 10.dp),
+            ) {
+                Text(
+                    folder.name,
+                    color = HoloBlue,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    pluralStringResource(
+                        R.plurals.folder_app_count,
+                        apps.size,
+                        apps.size,
+                    ),
+                    color = HoloDim,
+                    fontSize = 13.sp,
+                )
+            }
+            HoloDivider()
+            if (apps.isEmpty()) {
+                Text(
+                    stringResource(R.string.folder_empty),
+                    color = HoloDim,
+                    fontSize = 14.sp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
+                )
+            } else {
+                // A plain three-column grid in a scroll column rather than a
+                // lazy one: the panel keeps a bounded height on a short window
+                // (a phone in landscape) and the footer stays reachable, while
+                // the two dividers and the count stay pinned.
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    for (rowApps in apps.chunked(3)) {
+                        Row(Modifier.fillMaxWidth()) {
+                            for (app in rowApps) {
+                                Box(Modifier.weight(1f)) {
+                                    FolderEntryTile(
+                                        app = app,
+                                        onLaunch = { onLaunch(app) },
+                                        onMenu = { anchor ->
+                                            menuAnchor = anchor
+                                            menuApp = app
+                                        },
+                                    )
+                                }
+                            }
+                            // Keep the cells square on a short last row.
+                            repeat(3 - rowApps.size) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+            HoloDivider()
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DialogAction(
+                    text = stringResource(R.string.folder_rename),
+                    onClick = onRename,
+                )
+                Spacer(Modifier.width(8.dp))
+                DialogAction(
+                    text = stringResource(R.string.folder_delete),
+                    onClick = onDelete,
+                )
+                Spacer(Modifier.width(8.dp))
+                DialogAction(
+                    text = stringResource(R.string.folder_close),
+                    onClick = onDismiss,
+                )
+            }
+        }
+
+        // The menu a held entry opens, drawn over the panel that owns it.
+        menuApp?.let { app ->
+            Popup(
+                popupPositionProvider = ContextMenuPosition(menuAnchor),
+                onDismissRequest = { menuApp = null },
+                properties = PopupProperties(focusable = true),
+            ) {
+                Column(
+                    Modifier
+                        .width(232.dp)
+                        .kitKatPopup()
+                        .padding(vertical = 6.dp),
+                ) {
+                    Text(
+                        app.label,
+                        color = HoloDim,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().padding(
+                            start = 14.dp,
+                            end = 14.dp,
+                            top = 6.dp,
+                            bottom = 6.dp,
+                        ),
+                    )
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .ninePatchBackground(
+                                rememberNinePatch(R.drawable.list_divider_holo_dark),
+                            ),
+                    )
+                    Text(
+                        stringResource(R.string.folder_remove),
+                        color = HoloText,
+                        fontSize = 15.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .kitKatClickable {
+                                menuApp = null
+                                onRemove(app)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 13.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * A single-line text field in a Holo panel, for a folder's name. The confirm
+ * action is off while the field is blank, so a folder always has a name.
+ */
+@Composable
+internal fun TextInputDialog(
+    title: String,
+    initial: String,
+    confirmLabel: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var text by remember { mutableStateOf(initial) }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.65f))
+            .scrim(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .width(300.dp)
+                .kitKatDialog(),
+        ) {
+            Text(
+                title,
+                color = HoloBlue,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Normal,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 12.dp),
+            )
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .kitKatTextArea(),
+            ) {
+                if (text.isEmpty()) {
+                    Text(
+                        stringResource(R.string.folder_name_hint),
+                        color = HoloDim,
+                        fontSize = 16.sp,
+                    )
+                }
+                BasicTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = HoloText,
+                        fontSize = 16.sp,
+                        fontFamily = KitKatFont,
+                    ),
+                    cursorBrush = SolidColor(HoloBlue),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            HoloDivider()
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DialogAction(
+                    text = stringResource(R.string.cancel),
+                    onClick = onDismiss,
+                )
+                Spacer(Modifier.width(8.dp))
+                DialogAction(
+                    text = confirmLabel,
+                    enabled = text.isNotBlank(),
+                    onClick = { onConfirm(text.trim()) },
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun HomeScreen(
     apps: List<ApkInfo>,
+    folders: List<LauncherFolder>,
+    folderApps: (LauncherFolder) -> List<ApkInfo>,
     loading: Boolean,
     filtering: Boolean,
     query: String,
@@ -392,6 +849,9 @@ fun HomeScreen(
     message: String,
     onLaunch: (ApkInfo) -> Unit,
     onMenu: (ApkInfo, Rect) -> Unit,
+    onFolderOpen: (LauncherFolder) -> Unit,
+    onFolderMenu: (LauncherFolder, Rect) -> Unit,
+    onCreateFolder: () -> Unit,
     onAddApk: () -> Unit,
     onAddData: () -> Unit,
     onSettings: () -> Unit,
@@ -405,7 +865,17 @@ fun HomeScreen(
     val contentHeightDp = maxOf(320, configuration.screenHeightDp - 226)
     val rows = maxOf(ROWS, (contentHeightDp / 100f).roundToInt())
     val cellHeight = (contentHeightDp / rows).dp
-    val pages = remember(apps, columns, rows) { apps.chunked(columns * rows) }
+    // A search shows apps only; the home grid draws every folder first, then the
+    // apps that no folder holds. The grid is one flat list, so the two kinds of
+    // cell share the same paging.
+    val entries = remember(apps, folders, filtering) {
+        if (filtering) {
+            apps.map { HomeEntry.App(it) }
+        } else {
+            folders.map { HomeEntry.Folder(it) } + apps.map { HomeEntry.App(it) }
+        }
+    }
+    val pages = remember(entries, columns, rows) { entries.chunked(columns * rows) }
     val pagerState = androidx.compose.foundation.pager.rememberPagerState { pages.size }
 
     Box(Modifier.fillMaxSize()) {
@@ -430,6 +900,15 @@ fun HomeScreen(
                     focusRequester = searchFocus,
                     modifier = Modifier.weight(1f),
                 )
+                Spacer(Modifier.width(4.dp))
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .kitKatClickable(onClick = onCreateFolder),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FolderIcon(Modifier.size(26.dp))
+                }
             }
 
             if (message.isNotEmpty()) {
@@ -446,7 +925,10 @@ fun HomeScreen(
                 when {
                     loading -> Unit
 
-                    apps.isEmpty() -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                    // Only truly empty when neither an app nor a folder is on
+                    // screen: a home that holds nothing but folders still has a
+                    // grid to draw.
+                    apps.isEmpty() && folders.isEmpty() -> BoxWithConstraints(Modifier.fillMaxSize()) {
                         // A short window (a phone in landscape) still has to fit
                         // the two lines under the art, so the art takes a share
                         // of the height rather than a fixed size.
@@ -506,15 +988,24 @@ fun HomeScreen(
                             for (row in 0 until rows) {
                                 Row(Modifier.weight(1f).fillMaxWidth()) {
                                     for (column in 0 until columns) {
-                                        val app = pages[index].getOrNull(row * columns + column)
+                                        val entry = pages[index].getOrNull(row * columns + column)
                                         Box(Modifier.weight(1f).fillMaxHeight()) {
-                                            if (app != null) {
-                                                LauncherTile(
-                                                    app = app,
-                                                    loading = running == app.path,
-                                                    onLaunch = { onLaunch(app) },
-                                                    onMenu = { anchor -> onMenu(app, anchor) },
+                                            when (entry) {
+                                                is HomeEntry.App -> LauncherTile(
+                                                    app = entry.app,
+                                                    loading = running == entry.app.path,
+                                                    onLaunch = { onLaunch(entry.app) },
+                                                    onMenu = { anchor -> onMenu(entry.app, anchor) },
                                                 )
+
+                                                is HomeEntry.Folder -> FolderTile(
+                                                    folder = entry.folder,
+                                                    preview = folderApps(entry.folder),
+                                                    onOpen = { onFolderOpen(entry.folder) },
+                                                    onMenu = { anchor -> onFolderMenu(entry.folder, anchor) },
+                                                )
+
+                                                null -> Unit
                                             }
                                         }
                                     }
@@ -3010,7 +3501,7 @@ fun DataProgressDialog(name: String, percent: Int, onCancel: () -> Unit) {
 
 /** A list of exclusive choices in a panel, the way the platform of the era did it. */
 @Composable
-private fun <T> ChoiceDialog(
+internal fun <T> ChoiceDialog(
     title: String,
     options: List<Pair<T, String>>,
     selected: T,
