@@ -3,6 +3,9 @@ package dev.armbat
 import android.content.Context
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.BatteryManager
 import android.text.format.DateFormat
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
@@ -194,20 +197,14 @@ internal fun Modifier.kitKatActionBar(): Modifier {
 @Composable
 fun KitKatStatusBar(modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    var time by remember {
-        mutableStateOf(
-            SimpleDateFormat(
-                if (DateFormat.is24HourFormat(context)) "H:mm" else "h:mm",
-                Locale.getDefault(),
-            ).format(Date()),
-        )
-    }
+    var time by remember { mutableStateOf(formatStatusTime(context)) }
+    var battery by remember { mutableStateOf(readBattery(context)) }
+    var link by remember { mutableStateOf(readLink(context)) }
     LaunchedEffect(context) {
         while (true) {
-            time = SimpleDateFormat(
-                if (DateFormat.is24HourFormat(context)) "H:mm" else "h:mm",
-                Locale.getDefault(),
-            ).format(Date())
+            time = formatStatusTime(context)
+            battery = readBattery(context)
+            link = readLink(context)
             delay(15_000L)
         }
     }
@@ -222,13 +219,13 @@ fun KitKatStatusBar(modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Image(
-            painter = painterResource(R.drawable.stat_sys_signal_4_fully),
+            painter = painterResource(networkDrawable(link)),
             contentDescription = null,
             modifier = Modifier.size(width = 19.dp, height = 18.dp),
         )
         Spacer(Modifier.width(1.dp))
         Image(
-            painter = painterResource(R.drawable.stat_sys_battery_71),
+            painter = painterResource(batteryDrawable(battery)),
             contentDescription = null,
             modifier = Modifier.size(width = 10.dp, height = 21.dp),
         )
@@ -242,4 +239,61 @@ fun KitKatStatusBar(modifier: Modifier = Modifier) {
             maxLines = 1,
         )
     }
+}
+
+/** The clock as the era shows it: 24 hour where the device does. */
+private fun formatStatusTime(context: Context): String = SimpleDateFormat(
+    if (DateFormat.is24HourFormat(context)) "H:mm" else "h:mm",
+    Locale.getDefault(),
+).format(Date())
+
+private data class StatusBattery(val percent: Int, val charging: Boolean)
+
+private fun readBattery(context: Context): StatusBattery {
+    val manager = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+    val percent = manager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+    val charging = runCatching { manager?.isCharging == true }.getOrDefault(false)
+    return StatusBattery(percent, charging)
+}
+
+private enum class StatusLink { NONE, WIFI, CELLULAR }
+
+private fun readLink(context: Context): StatusLink {
+    val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        ?: return StatusLink.NONE
+    val network = manager.activeNetwork ?: return StatusLink.NONE
+    val caps = manager.getNetworkCapabilities(network) ?: return StatusLink.NONE
+    return when {
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> StatusLink.WIFI
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> StatusLink.CELLULAR
+        else -> StatusLink.NONE
+    }
+}
+
+private fun networkDrawable(link: StatusLink): Int = when (link) {
+    StatusLink.WIFI -> R.drawable.stat_sys_wifi_signal_4_fully
+    StatusLink.CELLULAR -> R.drawable.stat_sys_signal_4_fully
+    StatusLink.NONE -> R.drawable.stat_sys_no_sim
+}
+
+private val BATTERY_LEVELS = intArrayOf(0, 15, 28, 43, 57, 71, 85, 100)
+private val BATTERY_DRAWABLES = intArrayOf(
+    R.drawable.stat_sys_battery_0,
+    R.drawable.stat_sys_battery_15,
+    R.drawable.stat_sys_battery_28,
+    R.drawable.stat_sys_battery_43,
+    R.drawable.stat_sys_battery_57,
+    R.drawable.stat_sys_battery_71,
+    R.drawable.stat_sys_battery_85,
+    R.drawable.stat_sys_battery_100,
+)
+
+private fun batteryDrawable(state: StatusBattery): Int {
+    if (state.charging) return R.drawable.stat_sys_battery_charge_anim0
+    if (state.percent < 0) return R.drawable.stat_sys_battery_71
+    var index = 0
+    for (i in BATTERY_LEVELS.indices) {
+        if (state.percent >= BATTERY_LEVELS[i]) index = i
+    }
+    return BATTERY_DRAWABLES[index]
 }
