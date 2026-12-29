@@ -231,18 +231,19 @@ object GuestPresent {
     }
 
     /**
-     * `EGL11.eglSwapInterval`, with the container's policy applied.
+     * `eglSwapInterval`, with the container's policy applied.
      *
      * An archive that presents from Java asks the framework for its own vsync,
      * and the call is rewritten to arrive here so the user's choice is not left
-     * to whichever value the archive happens to pass. The framework's answer is
-     * returned unchanged. The method is declared on `EGL11` (an `EGL10`
-     * extension), which is the interface an archive calls it through.
+     * to whichever value the archive happens to pass. The method is declared on
+     * `EGL11`, the `EGL10` extension an archive calls it through, so the base
+     * receiver is cast before the call; an object that is only an `EGL10` has no
+     * such method and is answered the way a refused request is.
      */
     @JvmStatic
-    fun eglSwapInterval(egl: EGL11, display: EGLDisplay, interval: Int): Boolean {
+    fun eglSwapInterval(egl: EGL10, display: EGLDisplay, interval: Int): Boolean {
         val effective = if (forcedSwapInterval >= 0) forcedSwapInterval else interval
-        return egl.eglSwapInterval(display, effective)
+        return (egl as? EGL11)?.eglSwapInterval(display, effective) ?: false
     }
 
     /** `EGL14.eglSwapInterval`, which is static already. See the EGL10 variant. */
