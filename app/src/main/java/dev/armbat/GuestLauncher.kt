@@ -3367,7 +3367,14 @@ class GuestLauncher(
         frame.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         // The guest's window is on screen now; from here the platform may focus
         // the host and drive keys and touch into the archive (see launch).
-        host.window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+        // FLAG_ALT_FOCUSABLE_IM is cleared as well: a window that can never take
+        // the IME gives the system keyboard no target, and its keypad neither
+        // lights up on a press nor receives the touch. Neither flag is set at
+        // this point, but the window must not carry one into the guest's run.
+        host.window.clearFlags(
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM,
+        )
         // The archive is visible from here, so a later failure keeps what the
         // session already has instead of taking the splash down with it.
         settled = true
@@ -3434,6 +3441,9 @@ class GuestLauncher(
     }
 
     private var keyboardLift = 0
+
+    /** How far the guest is lifted for the soft keyboard; zero when it is down. */
+    fun imeLift(): Int = keyboardLift
 
     private fun watchSoftKeyboard(root: View) {
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->

@@ -374,7 +374,9 @@ class GuestActivity : ComponentActivity() {
      * the touch is being delivered to the wrong one.
      */
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
-        if (touchTrace < 24) {
+        // Only while the keyboard is up: a touch then belongs to the keyboard's
+        // own window and must not arrive here at all.
+        if (guest.imeLift() > 0 && touchTrace < 60) {
             touchTrace++
             ArmbatLog.i(
                 TAG,
