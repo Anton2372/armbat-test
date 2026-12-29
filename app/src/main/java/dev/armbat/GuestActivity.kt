@@ -183,7 +183,7 @@ class GuestActivity : ComponentActivity() {
                     .fillMaxSize()
                     .background(androidx.compose.ui.graphics.Color.Black),
             ) {
-                KitKatStatusBar()
+                KitKatStatusBar(UiCustomization.statusBarCustomization(this@GuestActivity))
                 Box(Modifier.weight(1f)) {
                     LaunchScreen(
                         label = label,

@@ -59,6 +59,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
@@ -608,32 +609,41 @@ private fun DockSlot(
 
 /** The three soft keys of the reference: back, home, recents. */
 @Composable
-fun NavBar(onBack: () -> Unit, onHome: () -> Unit, onRecents: () -> Unit) {
+fun NavBar(
+    accent: Color,
+    background: Color,
+    onBack: () -> Unit,
+    onHome: () -> Unit,
+    onRecents: () -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
-            .background(LocalArmbatTheme.current.palette.navigationBar)
+            .background(background)
             .height(48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        NavSlot(Modifier.weight(1f), onBack) {
+        NavSlot(Modifier.weight(1f), accent, onBack) {
             Image(
                 painterResource(R.drawable.ic_sysbar_back),
                 contentDescription = null,
+                colorFilter = ColorFilter.tint(accent),
                 modifier = Modifier.height(48.dp),
             )
         }
-        NavSlot(Modifier.weight(1f), onHome) {
+        NavSlot(Modifier.weight(1f), accent, onHome) {
             Image(
                 painterResource(R.drawable.ic_sysbar_home),
                 contentDescription = null,
+                colorFilter = ColorFilter.tint(accent),
                 modifier = Modifier.height(48.dp),
             )
         }
-        NavSlot(Modifier.weight(1f), onRecents) {
+        NavSlot(Modifier.weight(1f), accent, onRecents) {
             Image(
                 painterResource(R.drawable.ic_sysbar_recent),
                 contentDescription = null,
+                colorFilter = ColorFilter.tint(accent),
                 modifier = Modifier.height(48.dp),
             )
         }
@@ -643,11 +653,23 @@ fun NavBar(onBack: () -> Unit, onHome: () -> Unit, onRecents: () -> Unit) {
 @Composable
 private fun NavSlot(
     modifier: Modifier,
+    accent: Color,
     onClick: () -> Unit,
     glyph: @Composable () -> Unit,
 ) {
+    // The stock selector is a fixed Holo blue nine-patch; the customized
+    // highlight follows the chosen accent instead.
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val base = if (pressed) modifier.background(accent.copy(alpha = 0.35f)) else modifier
     Box(
-        modifier.fillMaxHeight().kitKatClickable(onClick = onClick),
+        base
+            .fillMaxHeight()
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = withTouchSound(onClick),
+            ),
         contentAlignment = Alignment.Center,
     ) {
         glyph()
@@ -1257,16 +1279,23 @@ private fun languageName(tag: String): String = when (tag) {
     else -> tag
 }
 
-@Composable
 /** The status bar / nav bar choice screen (see UiCustomization). */
 @Composable
 fun InterfaceScreen(
     statusBarMode: UiCustomization.StatusBarMode,
     navBarMode: UiCustomization.NavBarMode,
+    statusBar: StatusBarCustomization,
+    navBar: NavBarCustomization,
     onStatusBarMode: (UiCustomization.StatusBarMode) -> Unit,
     onNavBarMode: (UiCustomization.NavBarMode) -> Unit,
+    onStatusBar: (StatusBarCustomization) -> Unit,
+    onNavBar: (NavBarCustomization) -> Unit,
     onBack: () -> Unit,
 ) {
+    var statusForegroundOpen by remember { mutableStateOf(false) }
+    var statusBackgroundOpen by remember { mutableStateOf(false) }
+    var navAccentOpen by remember { mutableStateOf(false) }
+    var navBackgroundOpen by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().background(HoloBlack)) {
             HoloHeader(stringResource(R.string.interface_title), onBack)
@@ -1280,6 +1309,61 @@ fun InterfaceScreen(
                         onStatusBarMode(values[(statusBarMode.ordinal + 1) % values.size])
                     },
                 )
+                // The look of the classic bar is only meaningful while it is the
+                // one on screen, so its rows follow the mode.
+                if (statusBarMode == UiCustomization.StatusBarMode.CLASSIC) {
+                    SectionLabel(stringResource(R.string.section_status_bar_elements))
+                    StatusBarFlag(
+                        title = R.string.status_bar_battery_percent,
+                        summary = R.string.status_bar_battery_percent_summary,
+                        checked = statusBar.batteryPercent,
+                    ) { onStatusBar(statusBar.copy(batteryPercent = it)) }
+                    HoloDivider()
+                    StatusBarFlag(
+                        title = R.string.status_bar_seconds,
+                        summary = R.string.status_bar_seconds_summary,
+                        checked = statusBar.seconds,
+                    ) { onStatusBar(statusBar.copy(seconds = it)) }
+                    HoloDivider()
+                    StatusBarFlag(
+                        title = R.string.status_bar_wifi,
+                        summary = R.string.status_bar_wifi_summary,
+                        checked = statusBar.wifi,
+                    ) { onStatusBar(statusBar.copy(wifi = it)) }
+                    HoloDivider()
+                    StatusBarFlag(
+                        title = R.string.status_bar_network,
+                        summary = R.string.status_bar_network_summary,
+                        checked = statusBar.network,
+                    ) { onStatusBar(statusBar.copy(network = it)) }
+                    HoloDivider()
+                    StatusBarFlag(
+                        title = R.string.status_bar_sound,
+                        summary = R.string.status_bar_sound_summary,
+                        checked = statusBar.sound,
+                    ) { onStatusBar(statusBar.copy(sound = it)) }
+                    SectionLabel(stringResource(R.string.section_status_bar_look))
+                    SettingsRow(
+                        title = stringResource(R.string.status_bar_foreground),
+                        summary = stringResource(barColorLabel(statusBar.foregroundColor)),
+                        onClick = { statusForegroundOpen = true },
+                    )
+                    HoloDivider()
+                    SettingsRow(
+                        title = stringResource(R.string.status_bar_background),
+                        summary = stringResource(barColorLabel(statusBar.backgroundColor)),
+                        onClick = { statusBackgroundOpen = true },
+                    )
+                    HoloDivider()
+                    PercentRow(
+                        stringResource(R.string.bar_background_opacity),
+                        alphaToPercent(statusBar.backgroundAlpha),
+                        0,
+                        100,
+                    ) {
+                        onStatusBar(statusBar.copy(backgroundAlpha = percentToAlpha(it)))
+                    }
+                }
                 HoloDivider()
                 SectionLabel(stringResource(R.string.section_nav_bar))
                 SettingsRow(
@@ -1290,8 +1374,246 @@ fun InterfaceScreen(
                         onNavBarMode(values[(navBarMode.ordinal + 1) % values.size])
                     },
                 )
+                if (navBarMode == UiCustomization.NavBarMode.CLASSIC) {
+                    SettingsRow(
+                        title = stringResource(R.string.nav_bar_accent),
+                        summary = stringResource(barColorLabel(navBar.accentColor)),
+                        onClick = { navAccentOpen = true },
+                    )
+                    HoloDivider()
+                    SettingsRow(
+                        title = stringResource(R.string.nav_bar_background),
+                        summary = stringResource(barColorLabel(navBar.backgroundColor)),
+                        onClick = { navBackgroundOpen = true },
+                    )
+                    HoloDivider()
+                    PercentRow(
+                        stringResource(R.string.bar_background_opacity),
+                        alphaToPercent(navBar.backgroundAlpha),
+                        0,
+                        100,
+                    ) {
+                        onNavBar(navBar.copy(backgroundAlpha = percentToAlpha(it)))
+                    }
+                }
             }
         }
+
+        if (statusForegroundOpen) {
+            BarColorDialog(
+                title = stringResource(R.string.status_bar_foreground),
+                selected = statusBar.foregroundColor,
+                custom = statusBar.foregroundCustom,
+                includeBlack = false,
+                onPick = { color, argb ->
+                    onStatusBar(statusBar.copy(foregroundColor = color, foregroundCustom = argb))
+                },
+                onDismiss = { statusForegroundOpen = false },
+            )
+        }
+        if (statusBackgroundOpen) {
+            BarColorDialog(
+                title = stringResource(R.string.status_bar_background),
+                selected = statusBar.backgroundColor,
+                custom = statusBar.backgroundCustom,
+                includeBlack = true,
+                onPick = { color, argb ->
+                    onStatusBar(statusBar.copy(backgroundColor = color, backgroundCustom = argb))
+                },
+                onDismiss = { statusBackgroundOpen = false },
+            )
+        }
+        if (navAccentOpen) {
+            BarColorDialog(
+                title = stringResource(R.string.nav_bar_accent),
+                selected = navBar.accentColor,
+                custom = navBar.accentCustom,
+                includeBlack = false,
+                onPick = { color, argb ->
+                    onNavBar(navBar.copy(accentColor = color, accentCustom = argb))
+                },
+                onDismiss = { navAccentOpen = false },
+            )
+        }
+        if (navBackgroundOpen) {
+            BarColorDialog(
+                title = stringResource(R.string.nav_bar_background),
+                selected = navBar.backgroundColor,
+                custom = navBar.backgroundCustom,
+                includeBlack = true,
+                onPick = { color, argb ->
+                    onNavBar(navBar.copy(backgroundColor = color, backgroundCustom = argb))
+                },
+                onDismiss = { navBackgroundOpen = false },
+            )
+        }
+    }
+}
+
+/** A toggle row of the classic status bar elements, handed the new value. */
+@Composable
+private fun StatusBarFlag(
+    @StringRes title: Int,
+    @StringRes summary: Int,
+    checked: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    ToggleRow(
+        title = stringResource(title),
+        summary = stringResource(summary),
+        checked = checked,
+        onToggle = { onToggle(!checked) },
+    )
+}
+
+private fun barColorLabel(color: BarColor): Int = when (color) {
+    BarColor.WHITE -> R.string.bar_color_white
+    BarColor.BLACK -> R.string.bar_color_black
+    BarColor.HOLO_BLUE -> R.string.bar_color_holo_blue
+    BarColor.GINGERBREAD_GREEN -> R.string.bar_color_gingerbread_green
+    BarColor.CUSTOM -> R.string.bar_color_custom
+}
+
+/** Opacity is stored as a 0..255 alpha but shown as the familiar 0..100. */
+private fun alphaToPercent(alpha: Int): Int = (alpha.coerceIn(0, 255) * 100 + 127) / 255
+
+private fun percentToAlpha(percent: Int): Int = (percent.coerceIn(0, 100) * 255 + 50) / 100
+
+/**
+ * The preset colours plus a free [BarColor.CUSTOM] with RGB sliders, the way an
+ * era colour picker worked. A preset applies on tap; Custom reveals the sliders
+ * and an OK.
+ */
+@Composable
+private fun BarColorDialog(
+    title: String,
+    selected: BarColor,
+    custom: Int,
+    includeBlack: Boolean,
+    onPick: (BarColor, Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var editing by remember { mutableStateOf(selected == BarColor.CUSTOM) }
+    var red by remember { mutableStateOf(((custom shr 16) and 0xFF).toFloat()) }
+    var green by remember { mutableStateOf(((custom shr 8) and 0xFF).toFloat()) }
+    var blue by remember { mutableStateOf((custom and 0xFF).toFloat()) }
+    val presets = buildList {
+        add(BarColor.WHITE to R.string.bar_color_white)
+        if (includeBlack) add(BarColor.BLACK to R.string.bar_color_black)
+        add(BarColor.HOLO_BLUE to R.string.bar_color_holo_blue)
+        add(BarColor.GINGERBREAD_GREEN to R.string.bar_color_gingerbread_green)
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.65f))
+            .scrim(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .width(300.dp)
+                .kitKatDialog(),
+        ) {
+            Text(
+                title,
+                color = HoloBlue,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Normal,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp),
+            )
+            if (editing) {
+                ColorSlider("R", red) { red = it }
+                ColorSlider("G", green) { green = it }
+                ColorSlider("B", blue) { blue = it }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(28.dp)
+                            .background(Color(0xFF000000.toInt() or (red.toInt() shl 16) or (green.toInt() shl 8) or blue.toInt()))
+                            .border(1.dp, HoloDim),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        stringResource(R.string.bar_color_custom_title),
+                        color = HoloDim,
+                        fontSize = 13.sp,
+                    )
+                }
+            } else {
+                for ((choice, label) in presets) {
+                    BarColorOptionRow(label, choice.resolve(custom)) {
+                        onPick(choice, custom)
+                        onDismiss()
+                    }
+                }
+                BarColorOptionRow(R.string.bar_color_custom, Color(custom)) {
+                    editing = true
+                }
+            }
+            HoloDivider()
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                DialogAction(
+                    text = stringResource(R.string.cancel),
+                    onClick = { if (editing) editing = false else onDismiss() },
+                )
+                if (editing) {
+                    Spacer(Modifier.width(8.dp))
+                    DialogAction(
+                        text = stringResource(R.string.ok),
+                        onClick = {
+                            val argb = 0xFF000000.toInt() or
+                                (red.toInt() shl 16) or (green.toInt() shl 8) or blue.toInt()
+                            onPick(BarColor.CUSTOM, argb)
+                            onDismiss()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BarColorOptionRow(
+    @StringRes label: Int,
+    swatch: Color,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .kitKatClickable(onClick = onClick)
+            .padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(20.dp).background(swatch).border(1.dp, HoloDim))
+        Spacer(Modifier.width(14.dp))
+        Text(
+            stringResource(label),
+            color = HoloText,
+            fontSize = 15.sp,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun ColorSlider(label: String, value: Float, onChange: (Float) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+        Text("$label  ${value.toInt()}", color = HoloDim, fontSize = 13.sp)
+        Slider(
+            value = value,
+            onValueChange = onChange,
+            valueRange = 0f..255f,
+        )
     }
 }
 

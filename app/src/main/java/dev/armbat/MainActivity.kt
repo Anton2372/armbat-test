@@ -442,6 +442,15 @@ class MainActivity : ComponentActivity() {
         var wallpaperChoice by remember { mutableStateOf(UiCustomization.wallpaper(context)) }
         var statusBarMode by remember { mutableStateOf(UiCustomization.statusBarMode(context)) }
         var navBarMode by remember { mutableStateOf(UiCustomization.navBarMode(context)) }
+        // The look of the classic bars: which elements show, their colour and
+        // the strip's colour and opacity. Held here so a change recomposes the
+        // bars drawn by the shell.
+        var statusBarCustom by remember { mutableStateOf(UiCustomization.statusBarCustomization(context)) }
+        var navBarCustom by remember { mutableStateOf(UiCustomization.navBarCustomization(context)) }
+        val navAccent = navBarCustom.accentColor.resolve(navBarCustom.accentCustom)
+        val navBackground = navBarCustom.backgroundColor
+            .resolve(navBarCustom.backgroundCustom)
+            .copy(alpha = navBarCustom.backgroundAlpha.coerceIn(0, 255) / 255f)
         // Which order the Apps screen draws the library in. It is a preference,
         // so the choice survives the screen and the process.
         var appSort by remember { mutableStateOf(UiCustomization.appSort(context)) }
@@ -1088,7 +1097,7 @@ class MainActivity : ComponentActivity() {
                     ),
             ) {
                 if (statusBarMode == UiCustomization.StatusBarMode.CLASSIC) {
-                    KitKatStatusBar()
+                    KitKatStatusBar(statusBarCustom)
                 }
                 Box(Modifier.weight(1f)) {
                     when (val current = screen) {
@@ -1219,6 +1228,8 @@ class MainActivity : ComponentActivity() {
                         Screen.Interface -> InterfaceScreen(
                             statusBarMode = statusBarMode,
                             navBarMode = navBarMode,
+                            statusBar = statusBarCustom,
+                            navBar = navBarCustom,
                             onStatusBarMode = { picked ->
                                 statusBarMode = picked
                                 UiCustomization.setStatusBarMode(this@MainActivity, picked)
@@ -1226,6 +1237,14 @@ class MainActivity : ComponentActivity() {
                             onNavBarMode = { picked ->
                                 navBarMode = picked
                                 UiCustomization.setNavBarMode(this@MainActivity, picked)
+                            },
+                            onStatusBar = { picked ->
+                                statusBarCustom = picked
+                                UiCustomization.setStatusBarCustomization(this@MainActivity, picked)
+                            },
+                            onNavBar = { picked ->
+                                navBarCustom = picked
+                                UiCustomization.setNavBarCustomization(this@MainActivity, picked)
                             },
                             onBack = { screen = Screen.Settings },
                         )
@@ -1377,6 +1396,8 @@ class MainActivity : ComponentActivity() {
 
                 if (navBarMode == UiCustomization.NavBarMode.CLASSIC) {
                     NavBar(
+                        accent = navAccent,
+                        background = navBackground,
                         onBack = {
                             when (screen) {
                                 Screen.Home -> finish()

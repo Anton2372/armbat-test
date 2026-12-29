@@ -35,7 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -192,47 +192,88 @@ internal fun Modifier.kitKatActionBar(): Modifier {
 /**
  * The KitKat status bar, drawn by the app because the real platform bar is
  * hidden. It mirrors the reference: signal triangles, battery and the clock
- * grouped at the right over a black 24 dp strip.
+ * grouped at the right over a 24 dp strip. Which of those appear, their colour
+ * and the strip's colour and opacity all come from [customization].
  */
 @Composable
-fun KitKatStatusBar(modifier: Modifier = Modifier) {
+fun KitKatStatusBar(
+    customization: StatusBarCustomization,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
-    var time by remember { mutableStateOf(formatStatusTime(context)) }
+    var time by remember { mutableStateOf(formatStatusTime(context, customization.seconds)) }
     var battery by remember { mutableStateOf(readBattery(context)) }
     var link by remember { mutableStateOf(readLink(context)) }
-    LaunchedEffect(context) {
+    LaunchedEffect(context, customization.seconds) {
         while (true) {
-            time = formatStatusTime(context)
+            time = formatStatusTime(context, customization.seconds)
             battery = readBattery(context)
             link = readLink(context)
-            delay(15_000L)
+            // A ticking clock needs a faster refresh than a static one.
+            delay(if (customization.seconds) 1_000L else 15_000L)
         }
     }
-    val palette = LocalArmbatTheme.current.palette
+    val foreground = customization.foregroundColor.resolve(customization.foregroundCustom)
+    val background = customization.backgroundColor
+        .resolve(customization.backgroundCustom)
+        .copy(alpha = customization.backgroundAlpha.coerceIn(0, 255) / 255f)
     Row(
         modifier
             .fillMaxWidth()
             .height(24.dp)
-            .background(palette.statusBar)
+            .background(background)
             .padding(end = 6.dp),
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Image(
-            painter = painterResource(networkDrawable(link)),
-            contentDescription = null,
-            modifier = Modifier.size(width = 19.dp, height = 18.dp),
-        )
-        Spacer(Modifier.width(1.dp))
+        if (customization.sound) {
+            Image(
+                painter = painterResource(R.drawable.ic_settings_sound),
+                contentDescription = null,
+                colorFilter = ColorFilter.tint(foreground),
+                modifier = Modifier.size(width = 16.dp, height = 16.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+        }
+        val showWifi = customization.wifi && link == StatusLink.WIFI
+        val showCell = customization.network && link == StatusLink.CELLULAR
+        val showNoSim = (customization.wifi || customization.network) && link == StatusLink.NONE
+        if (showWifi || showCell || showNoSim) {
+            Image(
+                painter = painterResource(
+                    when {
+                        showWifi -> R.drawable.stat_sys_wifi_signal_4_fully
+                        showCell -> R.drawable.stat_sys_signal_4_fully
+                        else -> R.drawable.stat_sys_no_sim
+                    },
+                ),
+                contentDescription = null,
+                colorFilter = ColorFilter.tint(foreground),
+                modifier = Modifier.size(width = 19.dp, height = 18.dp),
+            )
+            Spacer(Modifier.width(1.dp))
+        }
+        if (customization.batteryPercent && battery.percent >= 0) {
+            Text(
+                "${battery.percent}%",
+                color = foreground,
+                fontSize = 13.sp,
+                lineHeight = 14.sp,
+                fontFamily = KitKatCondensed,
+                maxLines = 1,
+            )
+            Spacer(Modifier.width(3.dp))
+        }
         Image(
             painter = painterResource(batteryDrawable(battery)),
             contentDescription = null,
+            colorFilter = ColorFilter.tint(foreground),
             modifier = Modifier.size(width = 10.dp, height = 21.dp),
         )
         Spacer(Modifier.width(5.dp))
         Text(
             time,
-            color = palette.textPrimary,
+            color = foreground,
             fontSize = 15.sp,
             lineHeight = 16.sp,
             fontFamily = KitKatCondensed,
@@ -241,11 +282,16 @@ fun KitKatStatusBar(modifier: Modifier = Modifier) {
     }
 }
 
-/** The clock as the era shows it: 24 hour where the device does. */
-private fun formatStatusTime(context: Context): String = SimpleDateFormat(
-    if (DateFormat.is24HourFormat(context)) "H:mm" else "h:mm",
-    Locale.getDefault(),
-).format(Date())
+/** The clock as the era shows it: 24 hour where the device does, seconds on request. */
+private fun formatStatusTime(context: Context, seconds: Boolean): String {
+    val pattern = when {
+        seconds && DateFormat.is24HourFormat(context) -> "H:mm:ss"
+        seconds -> "h:mm:ss"
+        DateFormat.is24HourFormat(context) -> "H:mm"
+        else -> "h:mm"
+    }
+    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date())
+}
 
 private data class StatusBattery(val percent: Int, val charging: Boolean)
 
@@ -268,12 +314,6 @@ private fun readLink(context: Context): StatusLink {
         caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> StatusLink.CELLULAR
         else -> StatusLink.NONE
     }
-}
-
-private fun networkDrawable(link: StatusLink): Int = when (link) {
-    StatusLink.WIFI -> R.drawable.stat_sys_wifi_signal_4_fully
-    StatusLink.CELLULAR -> R.drawable.stat_sys_signal_4_fully
-    StatusLink.NONE -> R.drawable.stat_sys_no_sim
 }
 
 private val BATTERY_LEVELS = intArrayOf(0, 15, 28, 43, 57, 71, 85, 100)

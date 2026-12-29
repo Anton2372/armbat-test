@@ -171,6 +171,41 @@ fun resolvedWallpaper(theme: ArmbatTheme, choice: WallpaperChoice, context: Cont
     }
 }
 
+/** The colours the classic bars can take, plus a free [CUSTOM] picked by the user. */
+enum class BarColor { WHITE, BLACK, HOLO_BLUE, GINGERBREAD_GREEN, CUSTOM }
+
+/** Resolves a [BarColor] to a Compose colour, using [custom] for [BarColor.CUSTOM]. */
+fun BarColor.resolve(custom: Int): Color = when (this) {
+    BarColor.WHITE -> Color(0xFFFFFFFF)
+    BarColor.BLACK -> Color(0xFF000000)
+    BarColor.HOLO_BLUE -> Color(0xFF33B5E5)
+    BarColor.GINGERBREAD_GREEN -> Color(0xFFA4C639)
+    BarColor.CUSTOM -> Color(custom)
+}
+
+/** Everything the classic status bar draws itself can be turned off or recoloured. */
+data class StatusBarCustomization(
+    val batteryPercent: Boolean = false,
+    val seconds: Boolean = false,
+    val wifi: Boolean = true,
+    val network: Boolean = true,
+    val sound: Boolean = false,
+    val foregroundColor: BarColor = BarColor.WHITE,
+    val foregroundCustom: Int = 0xFFFFFFFF.toInt(),
+    val backgroundColor: BarColor = BarColor.BLACK,
+    val backgroundCustom: Int = 0xFF000000.toInt(),
+    val backgroundAlpha: Int = 255,
+)
+
+/** The accent (glyphs and press highlight) and the background of the soft keys. */
+data class NavBarCustomization(
+    val accentColor: BarColor = BarColor.WHITE,
+    val accentCustom: Int = 0xFFFFFFFF.toInt(),
+    val backgroundColor: BarColor = BarColor.BLACK,
+    val backgroundCustom: Int = 0xFF000000.toInt(),
+    val backgroundAlpha: Int = 255,
+)
+
 /** Small persistent store for the two user choices. */
 object UiCustomization {
     private const val PREFS = "armbat_ui"
@@ -179,6 +214,23 @@ object UiCustomization {
     private const val KEY_STATUS_BAR = "status_bar_mode"
     private const val KEY_NAV_BAR = "nav_bar_mode"
     private const val KEY_APP_SORT = "app_sort"
+
+    private const val KEY_SB_BATTERY_PERCENT = "sb_battery_percent"
+    private const val KEY_SB_SECONDS = "sb_seconds"
+    private const val KEY_SB_WIFI = "sb_wifi"
+    private const val KEY_SB_NETWORK = "sb_network"
+    private const val KEY_SB_SOUND = "sb_sound"
+    private const val KEY_SB_FOREGROUND = "sb_foreground"
+    private const val KEY_SB_FOREGROUND_CUSTOM = "sb_foreground_custom"
+    private const val KEY_SB_BACKGROUND = "sb_background"
+    private const val KEY_SB_BACKGROUND_CUSTOM = "sb_background_custom"
+    private const val KEY_SB_BACKGROUND_ALPHA = "sb_background_alpha"
+
+    private const val KEY_NAV_ACCENT = "nav_accent"
+    private const val KEY_NAV_ACCENT_CUSTOM = "nav_accent_custom"
+    private const val KEY_NAV_BACKGROUND = "nav_background"
+    private const val KEY_NAV_BACKGROUND_CUSTOM = "nav_background_custom"
+    private const val KEY_NAV_BACKGROUND_ALPHA = "nav_background_alpha"
 
     /** Which status bar the shell shows. */
     enum class StatusBarMode { CLASSIC, SYSTEM, HIDDEN }
@@ -206,6 +258,61 @@ object UiCustomization {
 
     fun setNavBarMode(context: Context, mode: NavBarMode) {
         prefs(context).edit().putString(KEY_NAV_BAR, mode.name).apply()
+    }
+
+    private fun barColor(prefs: android.content.SharedPreferences, key: String, default: BarColor): BarColor =
+        runCatching { BarColor.valueOf(prefs.getString(key, null) ?: "") }.getOrDefault(default)
+
+    fun statusBarCustomization(context: Context): StatusBarCustomization {
+        val p = prefs(context)
+        return StatusBarCustomization(
+            batteryPercent = p.getBoolean(KEY_SB_BATTERY_PERCENT, false),
+            seconds = p.getBoolean(KEY_SB_SECONDS, false),
+            wifi = p.getBoolean(KEY_SB_WIFI, true),
+            network = p.getBoolean(KEY_SB_NETWORK, true),
+            sound = p.getBoolean(KEY_SB_SOUND, false),
+            foregroundColor = barColor(p, KEY_SB_FOREGROUND, BarColor.WHITE),
+            foregroundCustom = p.getInt(KEY_SB_FOREGROUND_CUSTOM, 0xFFFFFFFF.toInt()),
+            backgroundColor = barColor(p, KEY_SB_BACKGROUND, BarColor.BLACK),
+            backgroundCustom = p.getInt(KEY_SB_BACKGROUND_CUSTOM, 0xFF000000.toInt()),
+            backgroundAlpha = p.getInt(KEY_SB_BACKGROUND_ALPHA, 255),
+        )
+    }
+
+    fun setStatusBarCustomization(context: Context, value: StatusBarCustomization) {
+        prefs(context).edit()
+            .putBoolean(KEY_SB_BATTERY_PERCENT, value.batteryPercent)
+            .putBoolean(KEY_SB_SECONDS, value.seconds)
+            .putBoolean(KEY_SB_WIFI, value.wifi)
+            .putBoolean(KEY_SB_NETWORK, value.network)
+            .putBoolean(KEY_SB_SOUND, value.sound)
+            .putString(KEY_SB_FOREGROUND, value.foregroundColor.name)
+            .putInt(KEY_SB_FOREGROUND_CUSTOM, value.foregroundCustom)
+            .putString(KEY_SB_BACKGROUND, value.backgroundColor.name)
+            .putInt(KEY_SB_BACKGROUND_CUSTOM, value.backgroundCustom)
+            .putInt(KEY_SB_BACKGROUND_ALPHA, value.backgroundAlpha)
+            .apply()
+    }
+
+    fun navBarCustomization(context: Context): NavBarCustomization {
+        val p = prefs(context)
+        return NavBarCustomization(
+            accentColor = barColor(p, KEY_NAV_ACCENT, BarColor.WHITE),
+            accentCustom = p.getInt(KEY_NAV_ACCENT_CUSTOM, 0xFFFFFFFF.toInt()),
+            backgroundColor = barColor(p, KEY_NAV_BACKGROUND, BarColor.BLACK),
+            backgroundCustom = p.getInt(KEY_NAV_BACKGROUND_CUSTOM, 0xFF000000.toInt()),
+            backgroundAlpha = p.getInt(KEY_NAV_BACKGROUND_ALPHA, 255),
+        )
+    }
+
+    fun setNavBarCustomization(context: Context, value: NavBarCustomization) {
+        prefs(context).edit()
+            .putString(KEY_NAV_ACCENT, value.accentColor.name)
+            .putInt(KEY_NAV_ACCENT_CUSTOM, value.accentCustom)
+            .putString(KEY_NAV_BACKGROUND, value.backgroundColor.name)
+            .putInt(KEY_NAV_BACKGROUND_CUSTOM, value.backgroundCustom)
+            .putInt(KEY_NAV_BACKGROUND_ALPHA, value.backgroundAlpha)
+            .apply()
     }
 
     fun appSort(context: Context): AppSort =
