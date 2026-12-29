@@ -694,6 +694,33 @@ struct MachineLink {
 
 ARMBAT_LOCKABLE(std::mutex, g_machines_mutex);
 std::vector<std::shared_ptr<MachineLink>> g_machines;
+// Bumped under g_machines_mutex whenever the registry gains or loses a machine.
+// cacheflush arrives with every method Mono compiles, and copying the vector
+// under the registry lock on each one was an allocation and a global
+// serialisation point in the middle of scene loading; a flush now reads the
+// epoch without the lock and reuses its snapshot until it moves. A machine the
+// snapshot still holds after the registry dropped it stays alive through the
+// shared_ptr and answers nothing: the destructor detached it under the link's
+// own lock before erasing the entry.
+std::atomic<std::uint64_t> g_machines_epoch{0};
+
+// The registry as of the last change this thread saw. The list changes only
+// when a guest thread is created or destroyed, which is rare next to the rate
+// Mono compiles and flushes code.
+std::vector<std::shared_ptr<MachineLink>>& MachineSnapshot() {
+    static thread_local std::vector<std::shared_ptr<MachineLink>> snapshot;
+    static thread_local std::uint64_t seen = ~std::uint64_t{0};
+    const std::uint64_t current = g_machines_epoch.load(std::memory_order_acquire);
+    if (seen != current) {
+        const std::lock_guard lock(g_machines_mutex);
+        snapshot = g_machines;
+        // The epoch read before the lock: a change that lands while the copy
+        // is taken leaves `seen` behind, so the next flush refreshes again --
+        // one extra copy, never a stale snapshot believed current.
+        seen = current;
+    }
+    return snapshot;
+}
 
 }  // namespace
 
@@ -1147,6 +1174,7 @@ A32Machine::A32Machine(GuestArena& arena, Config config)
     impl_->link = link;
     const std::lock_guard lock(g_machines_mutex);
     g_machines.push_back(std::move(link));
+    g_machines_epoch.fetch_add(1, std::memory_order_release);
 }
 
 A32Machine::~A32Machine() {
@@ -1161,6 +1189,7 @@ A32Machine::~A32Machine() {
         const std::lock_guard lock(g_machines_mutex);
         g_machines.erase(std::remove(g_machines.begin(), g_machines.end(), link),
                          g_machines.end());
+        g_machines_epoch.fetch_add(1, std::memory_order_release);
     }
 }
 
@@ -1829,15 +1858,10 @@ void A32Machine::InvalidateCacheRange(std::uint32_t addr, std::size_t len) {
     if (len == 0) {
         return;
     }
-    std::vector<std::shared_ptr<MachineLink>> snapshot;
-    {
-        const std::lock_guard lock(g_machines_mutex);
-        snapshot = g_machines;
-    }
-    // Outside the registry lock: another thread's flush may run at the same
-    // time, and holding the lock for the walk is what made every code rewrite
-    // stop every thread.
-    for (const std::shared_ptr<MachineLink>& link : snapshot) {
+    // The snapshot is copied only when the registry changed since this thread's
+    // last flush; the walk itself stays outside every registry lock, as another
+    // thread's flush may run at the same time.
+    for (const std::shared_ptr<MachineLink>& link : MachineSnapshot()) {
         const std::lock_guard held(link->mutex);
         if (link->machine != nullptr) {
             link->machine->impl_->InvalidateJitRanges(addr, len);
@@ -1853,12 +1877,7 @@ void A32Machine::SetTickBudget(std::uint64_t ticks) {
 }
 
 void A32Machine::ClearCache() {
-    std::vector<std::shared_ptr<MachineLink>> snapshot;
-    {
-        const std::lock_guard lock(g_machines_mutex);
-        snapshot = g_machines;
-    }
-    for (const std::shared_ptr<MachineLink>& link : snapshot) {
+    for (const std::shared_ptr<MachineLink>& link : MachineSnapshot()) {
         const std::lock_guard held(link->mutex);
         if (link->machine != nullptr) {
             link->machine->impl_->ClearJitCaches();

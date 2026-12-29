@@ -2105,14 +2105,53 @@ struct JniBridge::Impl {
         if (bytes >= base && bytes < base + arena.Size()) {
             return static_cast<std::uint32_t>(bytes - base);
         }
-        const jlong capacity = env->GetDirectBufferCapacity(buffer);
-        if (capacity <= 0) {
-            return 0;
+        // The buffers of a burst are the same object again and again -- a
+        // save-data load asks per blob -- and measuring one costs a capacity
+        // call plus a class-name round-trip through reflection, six to eight
+        // JNI calls. One remembered buffer, compared with IsSameObject against
+        // a weak ref (it must not keep the buffer alive), turns every repeat
+        // into a single call. Same object means same class and same capacity,
+        // which is everything the mirror size is built from.
+        static thread_local struct {
+            std::byte* host = nullptr;
+            jweak ref = nullptr;
+            jlong capacity = 0;
+            std::uint64_t bytes = 0;
+        } remembered;
+        if (remembered.ref == nullptr || remembered.host != host ||
+            env->IsSameObject(remembered.ref, buffer) != JNI_TRUE) {
+            const jlong capacity = env->GetDirectBufferCapacity(buffer);
+            if (capacity <= 0) {
+                // Drop the cache rather than leave it half-written: its ref
+                // still names the previous buffer, and the sizes above are
+                // this call's, which are no good to anyone.
+                if (remembered.ref != nullptr) {
+                    env->DeleteWeakGlobalRef(remembered.ref);
+                    remembered.ref = nullptr;
+                }
+                return 0;
+            }
+            const std::uint64_t bytes = DirectBufferBytes(env, buffer, capacity);
+            if (bytes == 0 || bytes > 0x7fffffffULL) {
+                if (remembered.ref != nullptr) {
+                    env->DeleteWeakGlobalRef(remembered.ref);
+                    remembered.ref = nullptr;
+                }
+                return 0;
+            }
+            if (remembered.ref != nullptr) {
+                env->DeleteWeakGlobalRef(remembered.ref);
+            }
+            remembered.ref = env->NewWeakGlobalRef(buffer);
+            if (remembered.ref == nullptr) {
+                return 0;
+            }
+            remembered.host = host;
+            remembered.capacity = capacity;
+            remembered.bytes = bytes;
         }
-        const std::uint64_t bytes_needed = DirectBufferBytes(env, buffer, capacity);
-        if (bytes_needed == 0 || bytes_needed > 0x7fffffffULL) {
-            return 0;
-        }
+        const jlong capacity = remembered.capacity;
+        const std::uint64_t bytes_needed = remembered.bytes;
         static std::atomic<int> big{0};
         if (bytes_needed >= 65536 && big.fetch_add(1, std::memory_order_relaxed) < 8) {
             ARMBAT_LOG_INFO("Armbat", "jni: direct buffer mirror %llu bytes",
@@ -3378,8 +3417,33 @@ struct JniBridge::Impl {
         if (type == nullptr) {
             return std::string();
         }
-        jclass class_class = env->FindClass("java/lang/Class");
-        const jmethodID get_name = env->GetMethodID(class_class, "getName", "()Ljava/lang/String;");
+        // java/lang/Class and its getName are the same for the life of the VM,
+        // and the two lookups were the expensive half of every descriptor: the
+        // direct-buffer path asks for one per GetDirectBufferAddress, which a
+        // save-data load does hundreds of times per scene change. The global
+        // ref and the method id never go stale; two threads racing the fill
+        // both find the same answer and one global ref is leaked, once at
+        // most, which the VM outlives.
+        static jclass class_class = nullptr;
+        static jmethodID get_name = nullptr;
+        if (class_class == nullptr) {
+            jclass local = env->FindClass("java/lang/Class");
+            if (local == nullptr) {
+                env->ExceptionClear();
+                return std::string();
+            }
+            class_class = static_cast<jclass>(env->NewGlobalRef(local));
+            env->DeleteLocalRef(local);
+            if (class_class == nullptr) {
+                return std::string();
+            }
+            get_name = env->GetMethodID(class_class, "getName", "()Ljava/lang/String;");
+            if (get_name == nullptr) {
+                env->ExceptionClear();
+                class_class = nullptr;
+                return std::string();
+            }
+        }
         std::string name;
         auto text = static_cast<jstring>(env->CallObjectMethod(type, get_name));
         if (text != nullptr) {
@@ -3390,7 +3454,6 @@ struct JniBridge::Impl {
             }
             env->DeleteLocalRef(text);
         }
-        env->DeleteLocalRef(class_class);
         static const std::pair<const char*, char> primitives[] = {
             {"void", 'V'},   {"boolean", 'Z'}, {"byte", 'B'},  {"char", 'C'},
             {"short", 'S'},  {"int", 'I'},     {"long", 'J'},  {"float", 'F'},

@@ -1944,9 +1944,20 @@ void GuestKernel::TracePath(const std::string& guest_path, const std::string& ho
         }
     }
     if (log_failure) {
-        ARMBAT_LOG_WARN("Armbat", "fs %s: %s -> %s = -%d (%s)",
-                        operation != nullptr ? operation : "path", guest_path.c_str(),
-                        host_path.c_str(), failure_code, std::strerror(failure_code));
+        // A path that runs under a plain file is the normal shape of an asset
+        // search, not a failure a reader can act on: Unity probes the .resG,
+        // .res and .resS variants of every asset inside the mounted .obb, and
+        // every probe under the file answers ENOTDIR. Those stay at debug;
+        // warn keeps the failures that say something went wrong.
+        if (failure_code == ENOTDIR) {
+            ARMBAT_LOG_DEBUG("Armbat", "fs %s: %s -> %s = -%d (%s)",
+                             operation != nullptr ? operation : "path", guest_path.c_str(),
+                             host_path.c_str(), failure_code, std::strerror(failure_code));
+        } else {
+            ARMBAT_LOG_WARN("Armbat", "fs %s: %s -> %s = -%d (%s)",
+                            operation != nullptr ? operation : "path", guest_path.c_str(),
+                            host_path.c_str(), failure_code, std::strerror(failure_code));
+        }
     }
 }
 

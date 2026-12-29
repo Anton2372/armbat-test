@@ -9,10 +9,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 #include "armbat/a32_machine.h"
@@ -597,11 +599,16 @@ std::vector<std::string> RecentCallsOfThread(std::int32_t thread, std::size_t co
 }
 
 bool LogAllowed(const char* category, unsigned limit) {
-    static std::mutex mutex;
-    static std::unordered_map<std::string, unsigned> counts;
-    const std::lock_guard lock(mutex);
-    const unsigned count = ++counts[category];
-    return count <= limit;
+    // The categories are compile-time literals, so the text's hash is enough
+    // identity. This sits on the hot path of every string and buffer the
+    // bridge marshals -- a save-data load asks hundreds of times per scene
+    // change -- where a global lock plus a heap-allocated map key was the
+    // cost, not the logging it guarded. Two categories that hash to one bucket
+    // share a limit, which a log cap survives.
+    static std::atomic<unsigned> counts[64]{};
+    const std::uint64_t hash =
+        std::hash<std::string_view>{}(std::string_view(category != nullptr ? category : ""));
+    return counts[hash & 63].fetch_add(1, std::memory_order_relaxed) < limit;
 }
 
 bool HleRegistry::Dispatch(std::uint32_t svc, A32Machine& machine) {
