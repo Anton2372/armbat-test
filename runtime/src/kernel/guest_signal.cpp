@@ -346,157 +346,62 @@ int DeliverGuestSignals(A32Machine& machine) {
 }
 
 bool DeliverGuestFault(A32Machine& machine, std::uint32_t address) {
-    // A guest access the arena could not serve: how long the guest's own handler
-    // runs on it is part of the timeline, not an invisible detour.
+    // Data faults, like SIGILL from ExceptionRaised, are synchronous signals:
+    // deliver them on the interrupted outer JIT context with a Linux-style
+    // frame on the guest stack and resume through rt_sigreturn. The old nested
+    // Jit delivery (CallNestedPreservingRegisters) ran Mono's SIGSEGV handler on
+    // a second Jit with zeroed r3-r12 and a synthetic return trap: context and
+    // non-local exits did not survive the way a real signal return expects, and
+    // Mono returned to the faulting instruction instead of its catch clause.
     ARMBAT_ZONE("guest.fault");
-    // One fault at a time on this thread: a handler that faults again is a guest
-    // that cannot recover, and running a second handler on top of the first one
-    // would only bury the first fault.
-    static thread_local int depth = 0;
-    // Linux retries a fault whose handler returned to the faulting instruction,
-    // forever and without a count: a runtime that turns faults into exceptions
-    // does it by design, and a null check inside a loop is ordinary code, not a
-    // broken run. The limit is only a watchdog against a guest that would spin
-    // without ever reporting anything, so it sits far above any loop real code
-    // makes; a change of call site means the guest moved on and starts over.
+    if (!g_ready.load(std::memory_order_acquire) || g_arena == nullptr) {
+        return false;
+    }
+    if ((machine.BlockedSignals() & (1ull << (kSiSegv - 1))) != 0) {
+        // A synchronous SIGSEGV arriving while SIGSEGV is already blocked is
+        // not handed to the handler again on a device either; the caller
+        // reports the original memory fault.
+        return false;
+    }
+
+    // Watchdog against a guest that never gets past a fault: a runtime that
+    // turns faults into exceptions moves the context elsewhere and makes
+    // progress, so only an unchanged faulting pc + lr streak trips it. There is
+    // deliberately no per-run total cap: a null-check loop can fault often over
+    // a long run without ever being stuck.
     static constexpr int kRetryLimit = 4096;
     static thread_local std::uint32_t retry_pc = 0;
     static thread_local std::uint32_t retry_lr = 0;
     static thread_local int retries = 0;
 
-    if (depth != 0 || !g_ready.load(std::memory_order_acquire) || g_arena == nullptr) {
-        return false;
-    }
-    Action action;
-    {
-        const std::lock_guard lock(g_actions_mutex);
-        action = g_actions[kSiSegv];
-    }
-    if (action.handler == kSigDfl || action.handler == kSigIgn) {
-        return false;
-    }
-
-    const std::uint32_t frame = AcquireFrame();
-    if (frame == 0) {
-        return false;
-    }
-    const std::uint32_t ucontext = frame + kUcontextOffset;
-    std::memset(g_arena->Ptr(frame), 0, kFrameSlotSize);
-    // A marker outside everything the guest reads. If it is gone when the
-    // handler returns, a frame that was not ours overwrote this delivery.
-    const std::uint32_t guard = 0x5a5a0000u | ((frame - kFrameBase) / kFrameSlotSize);
-    const std::uint32_t guard_address = frame + kFrameSlotSize - 4;
-    std::memcpy(g_arena->Ptr(guard_address), &guard, sizeof(guard));
-
-    // siginfo_t, ARM32: si_signo, si_errno, si_code, then _sigfault.si_addr.
-    // A page that exists but refuses the access is SEGV_ACCERR on a device, and
-    // a handler that distinguishes the two reads si_code for it.
-    std::uint32_t* const info = reinterpret_cast<std::uint32_t*>(g_arena->Ptr(frame));
-    info[0] = kSiSegv;
-    info[2] = g_arena->IsMapped(address, 1) ? kSegvAccerr : kSegvMaperr;
-    info[3] = address;
-
-    std::uint32_t* const context =
-        reinterpret_cast<std::uint32_t*>(g_arena->Ptr(ucontext + kUcMcontext));
-    std::uint32_t interrupted[16] = {};
-    for (std::uint32_t index = 0; index < 16; ++index) {
-        interrupted[index] = machine.Reg(index);
-    }
-    const std::uint32_t interrupted_cpsr = machine.Cpsr();
-    WriteSigcontext(*g_arena, ucontext, interrupted, interrupted_cpsr, address);
-
-    std::vector<std::uint32_t> arguments{kSiSegv};
-    if ((action.flags & kSaSiginfo) != 0) {
-        arguments.push_back(frame);
-        arguments.push_back(ucontext);
-    }
-
-    // A fault is delivered like any other signal: the thread's own mask and the
-    // action's sa_mask apply, and SIGSEGV is blocked inside its own handler
-    // unless SA_NODEFER asked otherwise. A runtime that nests fault handlers
-    // reads the mask to decide whether it may fault again on this thread.
-    const std::uint64_t previous = machine.BlockedSignals();
-    std::uint64_t during = previous | action.mask;
-    if ((action.flags & kSaNodefer) == 0) {
-        during |= 1ull << (kSiSegv - 1);
-    }
-    machine.SetBlockedSignals(during);
-    depth = 1;
-    machine.CallNestedPreservingRegisters(action.handler, arguments);
-    depth = 0;
-    machine.SetBlockedSignals(previous);
-    if (machine.NestedHandlerFailed()) {
-        // The handler itself faulted or stopped: it never reached a return, so
-        // the interrupted context is untouched and retrying the fault would run
-        // a dead handler again until the retry watchdog fires. The nested
-        // failure has already been reported; let the caller report this fault.
-        ReleaseFrame(frame);
-        return false;
-    }
-
-    // The handler ran with the interrupted file saved and restored around it, so
-    // the only way to say "continue elsewhere" is the context it was given.
-    // One line for the first fault a thread takes: a runtime that converts
-    // faults into exceptions does it often, and each one is normal there.
-    static thread_local bool logged = false;
-    if (!logged) {
-        logged = true;
-        ARMBAT_LOG_INFO("Armbat",
-                        "fault: sigsegv at 0x%08x taken by the guest, pc=%s lr=%s "
-                        "r0=0x%08x r1=0x%08x r2=0x%08x r3=0x%08x sp=0x%08x",
-                        address, armbat::DescribeGuestAddress(interrupted[15]).c_str(),
-                        armbat::DescribeGuestAddress(interrupted[14]).c_str(), interrupted[0],
-                        interrupted[1], interrupted[2], interrupted[3], interrupted[13]);
-    }
-    std::uint32_t guard_after = 0;
-    std::memcpy(&guard_after, g_arena->Ptr(guard_address), sizeof(guard_after));
-    if (guard_after != guard) {
-        ARMBAT_LOG_WARN("Armbat",
-                        "signal: frame 0x%08x overwritten while the handler ran", frame);
-    }
-
-    // The retry count is checked before the context is applied: when the guest
-    // really is stuck, the report has to name the instruction that faulted, not
-    // the pc the handler wanted to resume at.
-    if (retry_pc == interrupted[15] && retry_lr == interrupted[14]) {
+    const std::uint32_t fault_pc = machine.Reg(15);
+    const std::uint32_t fault_lr = machine.Reg(14);
+    if (retry_pc == fault_pc && retry_lr == fault_lr) {
         if (++retries > kRetryLimit) {
             ARMBAT_LOG_ERROR("Armbat",
                              "fault: 0x%08x faulted %d times from 0x%08x and every handler "
                              "returned to it; stopping the run",
                              retry_pc, retries, retry_lr);
-            ReleaseFrame(frame);
             return false;
         }
     } else {
-        retry_pc = interrupted[15];
-        retry_lr = interrupted[14];
+        retry_pc = fault_pc;
+        retry_lr = fault_lr;
         retries = 0;
     }
 
-    // A device restores the whole context on rt_sigreturn and resumes at the
-    // saved pc, so a handler that repairs r0 (or any register) without moving pc
-    // is honoured too. Comparing only pc and cpsr threw such a repair away and
-    // retried the instruction with the old values.
-    const std::uint32_t resume_pc = context[18];
-    std::uint32_t pc = resume_pc;
-    std::uint32_t cpsr = context[19];
-    if ((pc & 1u) != 0) {
-        // An exception handler is often a Thumb pointer with the bit still in it.
-        pc &= ~1u;
-        cpsr |= kThumbCpsr;
+    static thread_local bool logged = false;
+    if (!logged) {
+        logged = true;
+        ARMBAT_LOG_INFO("Armbat",
+                        "fault: sigsegv at 0x%08x taken by the guest, handler=0x%08x "
+                        "pc=0x%08x lr=0x%08x sp=0x%08x",
+                        address, GetGuestSignalAction(kSiSegv).handler, fault_pc, fault_lr,
+                        machine.Reg(13));
     }
-    for (std::uint32_t index = 0; index <= 10; ++index) {
-        machine.SetReg(index, context[3 + index]);
-    }
-    machine.SetReg(11, context[14]);
-    machine.SetReg(12, context[15]);
-    machine.SetReg(13, context[16]);
-    machine.SetReg(14, context[17]);
-    machine.SetReg(15, pc);
-    machine.SetCpsr(cpsr);
-    ReleaseFrame(frame);
 
-    return true;
+    const int code = g_arena->IsMapped(address, 1) ? kSegvAccerr : kSegvMaperr;
+    return DeliverGuestSynchronousSignal(machine, kSiSegv, code, fault_pc, address);
 }
 
 bool DeliverGuestSynchronousSignal(A32Machine& machine, int signal, int code,
@@ -597,6 +502,7 @@ bool RestoreGuestSynchronousSignal(A32Machine& machine, std::uint32_t* restored_
     }
     const std::uint64_t previous_mask =
         *reinterpret_cast<const std::uint64_t*>(arena.Ptr(frame + kSyncSavedMaskOffset));
+    *reinterpret_cast<std::uint32_t*>(arena.Ptr(frame + kSyncMagicOffset)) = 0;
     for (std::uint32_t index = 0; index < 15; ++index) {
         machine.SetReg(index, registers[index]);
     }

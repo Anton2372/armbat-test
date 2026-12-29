@@ -80,14 +80,15 @@ bool GuestSignalsRestart(std::uint64_t deliverable);
 // Answers the signal whose default action ends the process, 0 for none.
 int DeliverGuestSignals(A32Machine& machine);
 
-// Reports a guest memory fault as the signal a device would raise, so the
+// Reports a guest memory fault as the SIGSEGV a device would raise, so the
 // guest's own handler decides what the fault means: Mono turns a read of a
-// near-null address into a NullReferenceException and rewrites the context so
-// the thread resumes at its thrower instead of at the instruction that faulted.
+// near-null address into a NullReferenceException and rewrites uc_mcontext so
+// the thread resumes at its catch clause instead of the faulting instruction.
 // Must be called on the faulting thread with the register file of the code that
-// faulted, i.e. after the JIT stopped on the fault. Returns true when the guest
-// took the fault and the register file now holds where to continue; false means
-// nobody took it and the caller reports the fault and ends the run.
+// faulted, i.e. after the JIT stopped on the fault. On success the handler is
+// installed to run on the current outer JIT context with its signal frame on
+// the guest stack, returning via rt_sigreturn (or abandoning the frame through
+// siglongjmp); false means nobody can take it and the caller reports the fault.
 bool DeliverGuestFault(A32Machine& machine, std::uint32_t address);
 
 // Starts a handler for a synchronous CPU exception (SIGILL, SIGTRAP, ...) on

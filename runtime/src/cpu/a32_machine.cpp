@@ -947,10 +947,6 @@ struct A32Machine::Impl {
         // SetTickBudget with a limit that never took effect.
         const std::uint64_t budget = tick_budget.load(std::memory_order_relaxed);
         const std::uint64_t started = source->RetiredTicks();
-        // A run that keeps faulting without making progress is a handler that
-        // resumes somewhere that faults again; the report is worth more than
-        // the answer it would eventually give.
-        int delivered = 0;
         for (;;) {
             // The debugger's stop. A thread that arrives here is between blocks,
             // with a complete register file and no guest lock held, which is the
@@ -997,18 +993,16 @@ struct A32Machine::Impl {
                 // A guest access the arena could not serve. On the device the
                 // access raises SIGSEGV and the guest's own handler decides
                 // what happens: Mono turns a near-null read into a
-                // NullReferenceException and rewrites the context so the
-                // thread resumes at its thrower. Only when there is no handler,
-                // or the handler leaves the context alone, is the fault fatal
-                // to the run -- which is what a device does as well.
-                //
-                // The run stopped on the faulting instruction and not at the
-                // end of its block, so the context the handler is given is the
-                // one the guest would have seen.
-                if (owner != nullptr && fault.pending && delivered < 4096 &&
+                // NullReferenceException and rewrites uc_mcontext so the thread
+                // resumes at its catch clause. Only when there is no handler,
+                // or the handler never gets past the fault, is the fault fatal
+                // to the run. The run stopped on the faulting instruction and
+                // not at the end of its block, so uc_mcontext names that
+                // instruction; the handler runs here on this same outer
+                // context and resumes through rt_sigreturn (or a longjmp).
+                if (owner != nullptr && fault.pending &&
                     DeliverGuestFault(*owner, fault.address)) {
                     fault.pending = false;
-                    ++delivered;
                     continue;
                 }
                 const Fault failed = fault;
