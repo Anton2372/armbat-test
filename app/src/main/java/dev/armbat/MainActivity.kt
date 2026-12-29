@@ -1596,6 +1596,25 @@ class MainActivity : ComponentActivity() {
                                 onRename = { renamingFolderId = id },
                                 onDelete = { folderToDelete = folder },
                                 onDismiss = { openFolderId = null },
+                                // The same actions a home tile offers, so a game
+                                // reached inside a folder is not a second-class
+                                // one: its own settings, info, shortcuts and
+                                // folder moves are all here too.
+                                onInfo = {
+                                    openFolderId = null
+                                    screen = Screen.Details(it)
+                                },
+                                onSettings = {
+                                    openFolderId = null
+                                    screen = Screen.PackageSettings(it)
+                                },
+                                onAddToFolder = { addToFolderApp = it },
+                                onCreateFolder = {
+                                    createFolderSeed = it
+                                    creatingFolder = true
+                                },
+                                onShortcut = { pinShortcut(it) },
+                                onDeleteApp = { deleteApp = it },
                             )
                         }
                     }

@@ -1366,7 +1366,10 @@ class GuestLauncher(
             if (overlay != null) {
                 return
             }
-            val view = PerfOverlayView(context, targetRate, parts)
+            // The overlay's DISP row reports the buffer the guest actually
+            // renders into, not the panel: the virtual screen times the render
+            // scale is what the engine shades and what the compositor stretches.
+            val view = PerfOverlayView(context, targetRate, parts) { renderBufferSize() }
             overlay = view
             view.visibility = if (overlayActive) View.VISIBLE else View.GONE
             view.setActive(overlayActive)
@@ -1697,6 +1700,19 @@ class GuestLauncher(
             }
             runCatching { surface.holder.setFixedSize(wantedWidth, wantedHeight) }
                 .onFailure { ArmbatLog.i(TAG, "guest render scale: $it") }
+        }
+
+        /**
+         * The buffer the guest's engine shades, short of the panel: the virtual
+         * screen the archive was laid out in, reduced by the render scale. It is
+         * what the performance overlay's DISP row reports, so a game pinned to
+         * 720p or rendered at 70% shows its real canvas instead of the phone's
+         * pixels.
+         */
+        private fun renderBufferSize(): IntArray {
+            val width = (virtualWidth * renderScale / 100).coerceAtLeast(1)
+            val height = (virtualHeight * renderScale / 100).coerceAtLeast(1)
+            return intArrayOf(width, height)
         }
 
         private fun collectSurfaces(view: View, into: MutableList<SurfaceView>) {
@@ -2353,9 +2369,10 @@ class GuestLauncher(
         val refreshRate = guestRefreshRate(GuestScreen.refreshRate(host, archivePackage))
         // The graphics choices are read here with the screen and rate, for the
         // same reason: the guest's window and its resources are built once, so a
-        // change made while it runs belongs to the next launch.
-        val renderScale = GuestGraphics.resolutionScale(host)
-        val swapInterval = GuestGraphics.swapInterval(host)
+        // change made while it runs belongs to the next launch. Each game may
+        // carry its own scale and vsync policy, which win over the global ones.
+        val renderScale = GuestGraphics.resolutionScale(host, archivePackage)
+        val swapInterval = GuestGraphics.swapInterval(host, archivePackage)
         val overlay = overlayConfig()
         AppCounter.running = archivePackage
         val overlayParts = overlay?.parts ?: AppCounter.panel(host, archivePackage)
@@ -3540,24 +3557,30 @@ class GuestLauncher(
                 // the keyboard: the middle of the archive -- where a text field
                 // usually is -- stays in the strip above the keyboard, while a
                 // full lift pushes it off the top.
-                hosted?.frame?.translationY = -(lift / 2).toFloat()
+                //
+                // The lift is a translation only. Rebuilding the guest surface
+                // here (as an earlier build did after a delay) tore down a live
+                // SurfaceView: a GLSurfaceView like Angry Birds Go's
+                // ExientGLSurfaceView destroys and re-creates its EGL context
+                // and GLThread on every visibility toggle, so the picture went
+                // black while the keyboard was up and stayed shifted with a
+                // black band after it closed. A move never kills the surface, so
+                // nothing has to be rebuilt for it: the frame is simply put back
+                // when lift returns to zero, and the layer placement follows the
+                // translation on the next pre-draw (see GuestFrame.alignLayers).
+                val frame = hosted?.frame
+                frame?.translationY = -(lift / 2).toFloat()
+                if (lift == 0) {
+                    // A stale layer position can outlive the move on some
+                    // devices, so the surfaces are placed again as the frame
+                    // returns to its resting spot.
+                    frame?.requestLayout()
+                }
                 // Only a change is logged: the listener fires on every inset
                 // dispatch, and the keyboard animation alone would flood the
                 // log with identical lines.
                 ArmbatLog.i(TAG, "ime=$ime bars=$bars lift=$lift")
                 ArmbatLog.i(TAG, "guest surface lifted $lift px for the keyboard")
-                // The keyboard takes the surface down and the platform does not
-                // always hand a fresh one back. The container's own state is
-                // the truth here: while it says the archive has no window, the
-                // content is rebuilt so the engine gets callback 7 again
-                // instead of staying on a black frame.
-                // Asked a moment later, so a surface that is only being
-                // moved is not torn down again.
-                root.postDelayed({
-                    if (!GuestNatives.hasWindow()) {
-                        hosted?.frame?.recreateGuestSurface()
-                    }
-                }, 500)
             }
             insets
         }

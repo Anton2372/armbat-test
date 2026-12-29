@@ -345,15 +345,22 @@ fun AppContextMenu(
     onShortcut: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
+    // Set only for a tile inside an open folder: the tile then offers the whole
+    // menu of a home tile plus the one action only a folder can do, taking the
+    // app out of it. A home tile leaves this null and shows no such row.
+    onRemoveFromFolder: (() -> Unit)? = null,
 ) {
-    val entries = listOf(
-        MenuEntry(stringResource(R.string.menu_add_to_folder), onAddToFolder),
-        MenuEntry(stringResource(R.string.menu_new_folder), onNewFolder),
-        MenuEntry(stringResource(R.string.menu_delete), onDelete),
-        MenuEntry(stringResource(R.string.menu_info), onInfo),
-        MenuEntry(stringResource(R.string.settings), onSettings),
-        MenuEntry(stringResource(R.string.menu_shortcut), onShortcut),
-    )
+    val entries = buildList {
+        add(MenuEntry(stringResource(R.string.menu_add_to_folder), onAddToFolder))
+        add(MenuEntry(stringResource(R.string.menu_new_folder), onNewFolder))
+        add(MenuEntry(stringResource(R.string.menu_delete), onDelete))
+        add(MenuEntry(stringResource(R.string.menu_info), onInfo))
+        add(MenuEntry(stringResource(R.string.settings), onSettings))
+        add(MenuEntry(stringResource(R.string.menu_shortcut), onShortcut))
+        if (onRemoveFromFolder != null) {
+            add(MenuEntry(stringResource(R.string.folder_remove), onRemoveFromFolder))
+        }
+    }
     Popup(
         popupPositionProvider = ContextMenuPosition(anchor),
         onDismissRequest = onDismiss,
@@ -625,7 +632,9 @@ private fun FolderEntryTile(
 /**
  * An open folder: the Holo panel of the era, its name as the title, the apps it
  * holds in a grid, and the three things a folder can do with itself. A tap on
- * an app runs it; a hold on one offers to move it back to the home grid.
+ * an app runs it; a hold on one opens the same menu a home tile does -- the
+ * archive's settings, info, folder moves and shortcuts -- plus "Remove from
+ * folder", the one action that only makes sense for an app already in one.
  */
 @Composable
 fun FolderDialog(
@@ -636,6 +645,12 @@ fun FolderDialog(
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
+    onInfo: (ApkInfo) -> Unit,
+    onSettings: (ApkInfo) -> Unit,
+    onAddToFolder: (ApkInfo) -> Unit,
+    onCreateFolder: (ApkInfo) -> Unit,
+    onShortcut: (ApkInfo) -> Unit,
+    onDeleteApp: (ApkInfo) -> Unit,
 ) {
     var menuApp by remember { mutableStateOf<ApkInfo?>(null) }
     var menuAnchor by remember { mutableStateOf(Rect.Zero) }
@@ -741,54 +756,42 @@ fun FolderDialog(
             }
         }
 
-        // The menu a held entry opens, drawn over the panel that owns it.
+        // The menu a held entry opens, drawn over the panel that owns it and
+        // carrying the same actions as a home tile, plus the folder removal.
         menuApp?.let { app ->
-            Popup(
-                popupPositionProvider = ContextMenuPosition(menuAnchor),
-                onDismissRequest = { menuApp = null },
-                properties = PopupProperties(focusable = true),
-            ) {
-                Column(
-                    Modifier
-                        .width(232.dp)
-                        .kitKatPopup()
-                        .padding(vertical = 6.dp),
-                ) {
-                    Text(
-                        app.label,
-                        color = HoloDim,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth().padding(
-                            start = 14.dp,
-                            end = 14.dp,
-                            top = 6.dp,
-                            bottom = 6.dp,
-                        ),
-                    )
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .ninePatchBackground(
-                                rememberNinePatch(R.drawable.list_divider_holo_dark),
-                            ),
-                    )
-                    Text(
-                        stringResource(R.string.folder_remove),
-                        color = HoloText,
-                        fontSize = 15.sp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .kitKatClickable {
-                                menuApp = null
-                                onRemove(app)
-                            }
-                            .padding(horizontal = 14.dp, vertical = 13.dp),
-                    )
-                }
-            }
+            AppContextMenu(
+                app = app,
+                anchor = menuAnchor,
+                onAddToFolder = {
+                    menuApp = null
+                    onAddToFolder(app)
+                },
+                onNewFolder = {
+                    menuApp = null
+                    onCreateFolder(app)
+                },
+                onInfo = {
+                    menuApp = null
+                    onInfo(app)
+                },
+                onSettings = {
+                    menuApp = null
+                    onSettings(app)
+                },
+                onShortcut = {
+                    menuApp = null
+                    onShortcut(app)
+                },
+                onDelete = {
+                    menuApp = null
+                    onDeleteApp(app)
+                },
+                onRemoveFromFolder = {
+                    menuApp = null
+                    onRemove(app)
+                },
+                onDismiss = { menuApp = null },
+            )
         }
     }
 }
@@ -1516,6 +1519,14 @@ fun PackageSettingsScreen(app: ApkInfo, onBack: () -> Unit, onSilence: () -> Uni
     var refreshRate by remember(app.packageName) {
         mutableStateOf(GuestScreen.refreshOverride(context, app.packageName))
     }
+    // The render scale and the vsync policy belong to the same system: each
+    // archive may pin its own, or follow the global one it was launched under.
+    var renderScale by remember(app.packageName) {
+        mutableStateOf(GuestGraphics.resolutionScaleOverride(context, app.packageName))
+    }
+    var swapInterval by remember(app.packageName) {
+        mutableStateOf(GuestGraphics.swapIntervalOverride(context, app.packageName))
+    }
     var imageMode by remember(app.packageName) {
         mutableStateOf(GuestImage.modeOverride(context, app.packageName))
     }
@@ -1525,6 +1536,8 @@ fun PackageSettingsScreen(app: ApkInfo, onBack: () -> Unit, onSilence: () -> Uni
     var widescreenOpen by remember(app.packageName) { mutableStateOf(false) }
     var resolutionOpen by remember(app.packageName) { mutableStateOf(false) }
     var refreshRateOpen by remember(app.packageName) { mutableStateOf(false) }
+    var renderScaleOpen by remember(app.packageName) { mutableStateOf(false) }
+    var swapIntervalOpen by remember(app.packageName) { mutableStateOf(false) }
     var imageModeOpen by remember(app.packageName) { mutableStateOf(false) }
     var standaloneOpen by remember(app.packageName) { mutableStateOf(false) }
     // The package's own network switch, read the same way.
@@ -1540,9 +1553,11 @@ fun PackageSettingsScreen(app: ApkInfo, onBack: () -> Unit, onSilence: () -> Uni
     val globalWidescreen = GuestScreen.widescreen(context, null)
     val globalResolution = GuestScreen.resolution(context, null)
     val globalRefreshRate = GuestScreen.refreshRate(context, null)
+    val globalRenderScale = GuestGraphics.resolutionScale(context, null)
+    val globalSwapInterval = GuestGraphics.swapInterval(context, null)
     val globalImageMode = GuestImage.mode(context, null)
     val globalStandalone = LaunchMode.standalone(context, null)
-    val overrideCount = listOf(widescreen, resolution, refreshRate, imageMode, standalone)
+    val overrideCount = listOf(widescreen, resolution, refreshRate, renderScale, swapInterval, imageMode, standalone)
         .count { it != null }
 
     val counterAppContext = LocalContext.current
@@ -1577,6 +1592,35 @@ fun PackageSettingsScreen(app: ApkInfo, onBack: () -> Unit, onSilence: () -> Uni
                         refreshLabel(refreshRate ?: globalRefreshRate)
                     },
                     onClick = { refreshRateOpen = true },
+                )
+                HoloDivider()
+                // The render scale trades shaded pixels for heat without
+                // touching the layout, so it belongs with the canvas choices and
+                // can be pinned per archive.
+                SettingsRow(
+                    title = stringResource(R.string.resolution_scale),
+                    summary = if (renderScale == null) {
+                        stringResource(
+                            R.string.display_inherit,
+                            renderScaleLabel(globalRenderScale),
+                        )
+                    } else {
+                        renderScaleLabel(renderScale ?: globalRenderScale)
+                    },
+                    onClick = { renderScaleOpen = true },
+                )
+                HoloDivider()
+                SettingsRow(
+                    title = stringResource(R.string.swap_interval),
+                    summary = if (swapInterval == null) {
+                        stringResource(
+                            R.string.display_inherit,
+                            swapIntervalLabel(globalSwapInterval),
+                        )
+                    } else {
+                        swapIntervalLabel(swapInterval ?: globalSwapInterval)
+                    },
+                    onClick = { swapIntervalOpen = true },
                 )
                 HoloDivider()
                 SettingsRow(
@@ -1694,6 +1738,8 @@ fun PackageSettingsScreen(app: ApkInfo, onBack: () -> Unit, onSilence: () -> Uni
                             widescreen = null
                             resolution = null
                             refreshRate = null
+                            renderScale = null
+                            swapInterval = null
                             imageMode = null
                             standalone = null
                         },
@@ -1749,6 +1795,30 @@ fun PackageSettingsScreen(app: ApkInfo, onBack: () -> Unit, onSilence: () -> Uni
                     GuestScreen.setRefreshRate(context, app.packageName, it)
                 },
                 onDismiss = { refreshRateOpen = false },
+            )
+        }
+
+        if (renderScaleOpen) {
+            PackageRenderScaleDialog(
+                selected = renderScale,
+                onPick = {
+                    renderScaleOpen = false
+                    renderScale = it
+                    GuestGraphics.setResolutionScale(context, app.packageName, it)
+                },
+                onDismiss = { renderScaleOpen = false },
+            )
+        }
+
+        if (swapIntervalOpen) {
+            PackageSwapIntervalDialog(
+                selected = swapInterval,
+                onPick = {
+                    swapIntervalOpen = false
+                    swapInterval = it
+                    GuestGraphics.setSwapInterval(context, app.packageName, it)
+                },
+                onDismiss = { swapIntervalOpen = false },
             )
         }
 
@@ -3357,6 +3427,44 @@ private fun PackageRefreshRateDialog(
             .map { it to refreshLabel(it) }
     ChoiceDialog(
         title = stringResource(R.string.refresh_rate),
+        options = options,
+        selected = selected,
+        onPick = onPick,
+        onDismiss = onDismiss,
+    )
+}
+
+/** The render scales with the global setting as the first entry. */
+@Composable
+private fun PackageRenderScaleDialog(
+    selected: Int?,
+    onPick: (Int?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val options = listOf<Pair<Int?, String>>(
+        null to stringResource(R.string.display_default),
+    ) + GuestGraphics.SCALES.map { it to renderScaleLabel(it) }
+    ChoiceDialog(
+        title = stringResource(R.string.resolution_scale),
+        options = options,
+        selected = selected,
+        onPick = onPick,
+        onDismiss = onDismiss,
+    )
+}
+
+/** The vsync policies with the global setting as the first entry. */
+@Composable
+private fun PackageSwapIntervalDialog(
+    selected: GuestGraphics.SwapInterval?,
+    onPick: (GuestGraphics.SwapInterval?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val options = listOf<Pair<GuestGraphics.SwapInterval?, String>>(
+        null to stringResource(R.string.display_default),
+    ) + GuestGraphics.SwapInterval.entries.map { it to swapIntervalLabel(it) }
+    ChoiceDialog(
+        title = stringResource(R.string.swap_interval),
         options = options,
         selected = selected,
         onPick = onPick,

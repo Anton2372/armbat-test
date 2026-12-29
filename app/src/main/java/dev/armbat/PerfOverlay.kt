@@ -107,6 +107,10 @@ class PerfOverlayView(
     context: Context,
     private val targetRate: Float,
     parts: Set<PerfOverlay.Part>,
+    // The buffer the guest renders into, from the frame that owns the surfaces:
+    // the DISP row reports this instead of the panel, so a 720p profile or a
+    // render scale is what the counter shows. Null falls back to the panel.
+    private val renderSize: (() -> IntArray)? = null,
 ) : View(context) {
     private var showFps = PerfOverlay.Part.Fps in parts
     private var showFrameTime = PerfOverlay.Part.FrameTime in parts
@@ -439,6 +443,14 @@ class PerfOverlayView(
     }
 
     private fun sampleDisplay() {
+        // The guest's own render buffer is the truth when the frame can answer:
+        // the panel's pixels say nothing about what the engine actually shades.
+        val rendered = renderSize?.invoke()
+        if (rendered != null && rendered.size >= 2 && rendered[0] > 0 && rendered[1] > 0) {
+            val hz = targetFps().roundToInt().coerceAtLeast(1)
+            displayText = "${rendered[0]}x${rendered[1]} ${hz} ${word(R.string.panel_hz)}"
+            return
+        }
         val dm = appContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
         val mode = dm?.getDisplay(Display.DEFAULT_DISPLAY)?.mode
         val width: Int

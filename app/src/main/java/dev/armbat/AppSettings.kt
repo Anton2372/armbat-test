@@ -18,6 +18,8 @@ object AppSettings {
         if (GuestScreen.widescreenOverride(context, packageName) != null) ++count
         if (GuestScreen.resolutionOverride(context, packageName) != null) ++count
         if (GuestScreen.refreshOverride(context, packageName) != null) ++count
+        if (GuestGraphics.resolutionScaleOverride(context, packageName) != null) ++count
+        if (GuestGraphics.swapIntervalOverride(context, packageName) != null) ++count
         if (GuestImage.modeOverride(context, packageName) != null) ++count
         if (LaunchMode.standaloneOverride(context, packageName) != null) ++count
         return count
@@ -27,6 +29,8 @@ object AppSettings {
         GuestScreen.setWidescreenOverride(context, packageName, null)
         GuestScreen.setResolution(context, packageName, null)
         GuestScreen.setRefreshRate(context, packageName, null)
+        GuestGraphics.setResolutionScale(context, packageName, null)
+        GuestGraphics.setSwapInterval(context, packageName, null)
         GuestImage.setModeOverride(context, packageName, null)
         LaunchMode.setStandaloneOverride(context, packageName, null)
     }

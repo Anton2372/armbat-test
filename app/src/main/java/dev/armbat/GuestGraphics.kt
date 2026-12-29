@@ -33,8 +33,11 @@ object GuestGraphics {
      * compositor only ever stretches it to the panel, exactly as before. The
      * smaller values are the ones people pick for a struggling game, and none
      * of them changes the guest's layout, its resources or its touch mapping.
+     * The list runs from a coarse pixel cut for a heavy 3D title up to a slight
+     * oversample for one that has headroom, so a picker can trade heat for
+     * sharpness in small steps on either side of the full one.
      */
-    val SCALES = listOf(100, 85, 75, 60, 50)
+    val SCALES = listOf(25, 35, 50, 60, 70, 75, 80, 85, 90, 95, 100, 110, 125, 150)
     const val SCALE_FULL = 100
 
     /**
@@ -63,8 +66,15 @@ object GuestGraphics {
      * The percentage of the window a guest renders into, [SCALE_FULL] by
      * default. A value that is not one of [SCALES] is treated as the default,
      * so a store written by a later build cannot leave the buffer at zero.
+     *
+     * A package's own choice wins over the global one; a package without an
+     * entry follows the global setting as it changes, exactly like the screen
+     * and rate choices (see GuestScreen).
      */
-    fun resolutionScale(context: Context): Int {
+    fun resolutionScale(context: Context, packageName: String? = null): Int {
+        if (packageName != null) {
+            resolutionScaleOverride(context, packageName)?.let { return it }
+        }
         val value = prefs(context).getInt(KEY_SCALE, SCALE_FULL)
         return if (value in SCALES) value else SCALE_FULL
     }
@@ -73,12 +83,55 @@ object GuestGraphics {
         prefs(context).edit().putInt(KEY_SCALE, percent).commit()
     }
 
-    /** The vertical sync policy of every guest; [SwapInterval.AUTO] by default. */
-    fun swapInterval(context: Context): SwapInterval =
-        SwapInterval.of(prefs(context).getInt(KEY_SWAP, SwapInterval.AUTO.stored))
+    /** The scale chosen for this package alone, or null when it follows the global one. */
+    fun resolutionScaleOverride(context: Context, packageName: String): Int? {
+        val prefs = prefs(context)
+        val key = "$KEY_SCALE.$packageName"
+        if (!prefs.contains(key)) return null
+        val value = prefs.getInt(key, SCALE_FULL)
+        return if (value in SCALES) value else null
+    }
+
+    /** Writes a scale for a package, or null to put it back on the global one. */
+    fun setResolutionScale(context: Context, packageName: String?, percent: Int?) {
+        val key = if (packageName == null) KEY_SCALE else "$KEY_SCALE.$packageName"
+        val editor = prefs(context).edit()
+        if (percent == null) editor.remove(key) else editor.putInt(key, percent)
+        editor.commit()
+    }
+
+    /**
+     * The vertical sync policy of every guest; [SwapInterval.AUTO] by default.
+     * A package's own choice wins over the global one when it has one.
+     */
+    fun swapInterval(context: Context, packageName: String? = null): SwapInterval {
+        if (packageName != null) {
+            swapIntervalOverride(context, packageName)?.let { return it }
+        }
+        return SwapInterval.of(prefs(context).getInt(KEY_SWAP, SwapInterval.AUTO.stored))
+    }
 
     fun setSwapInterval(context: Context, interval: SwapInterval) {
         prefs(context).edit().putInt(KEY_SWAP, interval.stored).commit()
+    }
+
+    /** The vsync policy chosen for this package alone, or null when it follows the global one. */
+    fun swapIntervalOverride(context: Context, packageName: String): SwapInterval? {
+        val prefs = prefs(context)
+        val key = "$KEY_SWAP.$packageName"
+        return if (prefs.contains(key)) {
+            SwapInterval.of(prefs.getInt(key, SwapInterval.AUTO.stored))
+        } else {
+            null
+        }
+    }
+
+    /** Writes a vsync policy for a package, or null to put it back on the global one. */
+    fun setSwapInterval(context: Context, packageName: String?, interval: SwapInterval?) {
+        val key = if (packageName == null) KEY_SWAP else "$KEY_SWAP.$packageName"
+        val editor = prefs(context).edit()
+        if (interval == null) editor.remove(key) else editor.putInt(key, interval.stored)
+        editor.commit()
     }
 
     /**

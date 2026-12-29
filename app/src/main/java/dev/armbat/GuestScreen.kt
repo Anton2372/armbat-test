@@ -59,9 +59,13 @@ object GuestScreen {
     /**
      * The rates offered besides the automatic one, in Hz. An engine that steps
      * its world once per presented frame runs faster on a faster display, so
-     * anything above the era's sixty is a choice and never a default.
+     * anything above the era's sixty is a choice and never a default. The list
+     * covers the panel rates of the era and of today -- a 30 Hz power-saving
+     * mode, the standard 60, the 75 and 90 of an adaptive panel, and the 120 of
+     * a gaming one -- so a game can be pinned to whichever one its engine paces
+     * itself after.
      */
-    val OFFERED_RATES = listOf(60, 90, 120)
+    val OFFERED_RATES = listOf(30, 60, 75, 90, 120)
 
     fun widescreen(context: Context, packageName: String? = null): Boolean {
         if (packageName != null) {
@@ -155,14 +159,23 @@ object GuestScreen {
     }
 
     /**
-     * Every rate worth showing in a picker: the automatic one, the rates the
-     * display supports, and whatever is stored even if this display no longer
-     * supports it -- otherwise a choice made on another display would look like
+     * Every rate worth showing in a picker: the automatic one, then the rates
+     * this container can ask for.
+     *
+     * The whole [OFFERED_RATES] list is shown rather than only the modes this
+     * panel happens to report right now: the target rate is a request, not a
+     * promise, and the platform rounds it to a mode it has -- a 75 or a 90 on a
+     * 60/120 panel still nudges the engine's pacing even when the panel cannot
+     * show it. The rates the display does support and whatever is stored are
+     * merged in as well, so a choice made on another display cannot look like
      * the automatic one while still being in force.
      */
     fun refreshChoices(context: Context, current: Int): List<Int> {
         val supported = refreshRates(context)
-        val rates = (supported + current).filter { it != AUTO_RATE }.distinct().sorted()
+        val rates = (OFFERED_RATES + supported + current)
+            .filter { it != AUTO_RATE }
+            .distinct()
+            .sorted()
         return listOf(AUTO_RATE) + rates
     }
 

@@ -203,6 +203,7 @@
     <string name="gl_api_mixed">1.x и 2.0</string>
     <string name="gl_api_archive">%1$s (по APK)</string>
     <string name="display_inherit">Общая - %1$s</string>
+    <string name="display_default">По умолчанию (как в общих настройках)</string>
     <string name="reset_overrides">Сбросить переопределения</string>
     <string name="reset_overrides_summary">Вернуть изменения экрана и окна к общим настройкам</string>
 

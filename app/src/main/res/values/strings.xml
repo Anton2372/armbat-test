@@ -204,6 +204,7 @@
     <string name="gl_api_mixed">1.x and 2.0</string>
     <string name="gl_api_archive">%1$s (from the APK)</string>
     <string name="display_inherit">Global - %1$s</string>
+    <string name="display_default">Default (as in the global settings)</string>
     <string name="reset_overrides">Reset overrides</string>
     <string name="reset_overrides_summary">Return screen and window changes to the global settings</string>
 
