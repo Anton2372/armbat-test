@@ -3,6 +3,7 @@ package dev.armbat
 import android.opengl.EGL14
 import android.opengl.GLSurfaceView
 import javax.microedition.khronos.egl.EGL10
+import javax.microedition.khronos.egl.EGL11
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLDisplay
 import javax.microedition.khronos.egl.EGLSurface
@@ -230,15 +231,16 @@ object GuestPresent {
     }
 
     /**
-     * `EGL10.eglSwapInterval`, with the container's policy applied.
+     * `EGL11.eglSwapInterval`, with the container's policy applied.
      *
      * An archive that presents from Java asks the framework for its own vsync,
      * and the call is rewritten to arrive here so the user's choice is not left
      * to whichever value the archive happens to pass. The framework's answer is
-     * returned unchanged.
+     * returned unchanged. The method is declared on `EGL11` (an `EGL10`
+     * extension), which is the interface an archive calls it through.
      */
     @JvmStatic
-    fun eglSwapInterval(egl: EGL10, display: EGLDisplay, interval: Int): Boolean {
+    fun eglSwapInterval(egl: EGL11, display: EGLDisplay, interval: Int): Boolean {
         val effective = if (forcedSwapInterval >= 0) forcedSwapInterval else interval
         return egl.eglSwapInterval(display, effective)
     }

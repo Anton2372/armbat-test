@@ -1396,11 +1396,13 @@ object GuestDex {
             )
         // The archive's own vsync request goes through the same helper so the
         // user's swap interval choice is not lost on a Java-presented engine.
-        reference.name == "eglSwapInterval" && reference.definingClass in EGL_SWAP_CLASSES ->
+        // eglSwapInterval is declared on EGL11, not EGL10, so the receiver the
+        // helper takes has to be EGL11.
+        reference.name == "eglSwapInterval" && reference.definingClass == EGL11_CLASS ->
             ImmutableMethodReference(
                 GUEST_PRESENT,
                 reference.name,
-                listOf(EGL10_CLASS) + reference.parameterTypes,
+                listOf(EGL11_CLASS) + reference.parameterTypes,
                 reference.returnType,
             )
         reference.name == "eglSwapInterval" && reference.definingClass == EGL14_CLASS ->
