@@ -20,6 +20,12 @@
     <string name="language">Language</string>
     <string name="language_system">System default</string>
     <string name="apps">Apps</string>
+    <string name="apps_sort">Sort by</string>
+    <string name="apps_sort_name_asc">Name (A-Z)</string>
+    <string name="apps_sort_name_desc">Name (Z-A)</string>
+    <string name="apps_sort_date_newest">Newest first</string>
+    <string name="apps_sort_date_oldest">Oldest first</string>
+    <string name="apps_refresh_icons">Refresh icons</string>
     <string name="about">About</string>
     <string name="theme">Theme</string>
     <string name="wallpaper">Wallpaper</string>

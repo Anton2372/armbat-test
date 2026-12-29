@@ -178,12 +178,16 @@ object UiCustomization {
     private const val KEY_WALLPAPER = "wallpaper"
     private const val KEY_STATUS_BAR = "status_bar_mode"
     private const val KEY_NAV_BAR = "nav_bar_mode"
+    private const val KEY_APP_SORT = "app_sort"
 
     /** Which status bar the shell shows. */
     enum class StatusBarMode { CLASSIC, SYSTEM, HIDDEN }
 
     /** Which navigation bar the shell shows. */
     enum class NavBarMode { CLASSIC, SYSTEM }
+
+    /** How the Apps screen orders the library. */
+    enum class AppSort { NAME_ASC, NAME_DESC, DATE_NEWEST, DATE_OLDEST }
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -202,6 +206,14 @@ object UiCustomization {
 
     fun setNavBarMode(context: Context, mode: NavBarMode) {
         prefs(context).edit().putString(KEY_NAV_BAR, mode.name).apply()
+    }
+
+    fun appSort(context: Context): AppSort =
+        runCatching { AppSort.valueOf(prefs(context).getString(KEY_APP_SORT, null) ?: "") }
+            .getOrDefault(AppSort.NAME_ASC)
+
+    fun setAppSort(context: Context, sort: AppSort) {
+        prefs(context).edit().putString(KEY_APP_SORT, sort.name).apply()
     }
 
     fun themeId(context: Context): String =

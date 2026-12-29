@@ -18,6 +18,12 @@
     <string name="language">Язык</string>
     <string name="language_system">Как в системе</string>
     <string name="apps">Приложения</string>
+    <string name="apps_sort">Сортировка</string>
+    <string name="apps_sort_name_asc">Имя (А-Я)</string>
+    <string name="apps_sort_name_desc">Имя (Я-А)</string>
+    <string name="apps_sort_date_newest">Сначала новые</string>
+    <string name="apps_sort_date_oldest">Сначала старые</string>
+    <string name="apps_refresh_icons">Обновить иконки</string>
     <string name="about">О программе</string>
     <string name="theme">Тема</string>
     <string name="wallpaper">Обои</string>

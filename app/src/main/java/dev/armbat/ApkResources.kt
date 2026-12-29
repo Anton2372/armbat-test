@@ -309,6 +309,19 @@ object ApkResources {
     private const val DENSITY_STANDARD = 160
 
     /**
+     * Drops every cached icon so the next library refresh redraws them.
+     *
+     * The icons live in one directory next to the data; removing the tree is
+     * enough to make the next read of every archive rebuild its PNG, which is
+     * what the Apps screen's refresh asks for after the archives were replaced
+     * or the cache went stale without a version change.
+     */
+    fun clearIconCache(context: Context) {
+        runCatching { File(context.filesDir, "icons").deleteRecursively() }
+        Unit
+    }
+
+    /**
      * Draws an archive's launcher icon into a cached PNG and returns the file.
      *
      * The icon is a resource id, and no installed package exists to resolve it,

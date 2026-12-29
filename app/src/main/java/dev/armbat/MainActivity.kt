@@ -442,6 +442,9 @@ class MainActivity : ComponentActivity() {
         var wallpaperChoice by remember { mutableStateOf(UiCustomization.wallpaper(context)) }
         var statusBarMode by remember { mutableStateOf(UiCustomization.statusBarMode(context)) }
         var navBarMode by remember { mutableStateOf(UiCustomization.navBarMode(context)) }
+        // Which order the Apps screen draws the library in. It is a preference,
+        // so the choice survives the screen and the process.
+        var appSort by remember { mutableStateOf(UiCustomization.appSort(context)) }
         // The system bars follow the modes: the classic bar/nav of the shell is
         // an in-app drawing, so the platform's own bars are shown only in the
         // system modes and hidden otherwise.
@@ -1243,6 +1246,19 @@ class MainActivity : ComponentActivity() {
                         Screen.Apps -> AppsScreen(
                             apps = apps,
                             running = running,
+                            sort = appSort,
+                            onSort = { picked ->
+                                appSort = picked
+                                UiCustomization.setAppSort(context, picked)
+                            },
+                            onRefresh = {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        ApkResources.clearIconCache(context)
+                                    }
+                                    refresh()
+                                }
+                            },
                             onLaunch = { run(it) },
                             onMenu = { app, anchor ->
                                 menuAnchor = anchor

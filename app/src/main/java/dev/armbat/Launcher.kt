@@ -90,6 +90,7 @@ import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.Collator
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -660,7 +661,11 @@ internal fun HoloDivider() {
 }
 
 @Composable
-internal fun HoloHeader(title: String, onBack: (() -> Unit)? = null) {
+internal fun HoloHeader(
+    title: String,
+    onBack: (() -> Unit)? = null,
+    actions: @Composable () -> Unit = {},
+) {
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth().height(48.dp).kitKatActionBar(),
@@ -688,8 +693,11 @@ internal fun HoloHeader(title: String, onBack: (() -> Unit)? = null) {
                 fontWeight = FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = if (onBack == null) 16.dp else 4.dp, end = 16.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = if (onBack == null) 16.dp else 4.dp, end = 16.dp),
             )
+            actions()
         }
         Box(Modifier.fillMaxWidth().height(2.dp).background(HoloBlue))
     }
@@ -3116,18 +3124,36 @@ private fun RadioMark(selected: Boolean) {
 fun AppsScreen(
     apps: List<ApkInfo>,
     running: String?,
+    sort: UiCustomization.AppSort,
+    onSort: (UiCustomization.AppSort) -> Unit,
+    onRefresh: () -> Unit,
     onLaunch: (ApkInfo) -> Unit,
     onMenu: (ApkInfo, Rect) -> Unit,
     onBack: () -> Unit = {},
 ) {
+    val ordered = remember(apps, sort) { sortApps(apps, sort) }
+    var sortAnchor by remember { mutableStateOf<Rect?>(null) }
+    var sortBounds by remember { mutableStateOf(Rect.Zero) }
     Column(Modifier.fillMaxSize().background(HoloBlack)) {
-        HoloHeader(stringResource(R.string.apps), onBack)
+        HoloHeader(stringResource(R.string.apps), onBack) {
+            HeaderIconButton(
+                icon = R.drawable.ic_menu_sort_alphabetically,
+                description = stringResource(R.string.apps_sort),
+                modifier = Modifier.onGloballyPositioned { sortBounds = it.boundsInWindow() },
+                onClick = { sortAnchor = sortBounds },
+            )
+            HeaderIconButton(
+                icon = R.drawable.ic_menu_refresh,
+                description = stringResource(R.string.apps_refresh_icons),
+                onClick = onRefresh,
+            )
+        }
         LazyVerticalGrid(
             columns = GridCells.Fixed(COLUMNS),
             modifier = Modifier.fillMaxSize(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp),
         ) {
-            items(apps, key = { it.path }) { app ->
+            items(ordered, key = { it.path }) { app ->
                 Box(Modifier.height(92.dp)) {
                     LauncherTile(
                         app = app,
@@ -3135,6 +3161,125 @@ fun AppsScreen(
                         onLaunch = { onLaunch(app) },
                         onMenu = { anchor -> onMenu(app, anchor) },
                     )
+                }
+            }
+        }
+    }
+
+    sortAnchor?.let { anchor ->
+        AppsSortMenu(
+            anchor = anchor,
+            current = sort,
+            onPick = {
+                onSort(it)
+                sortAnchor = null
+            },
+            onDismiss = { sortAnchor = null },
+        )
+    }
+}
+
+/** One 48dp slot in the action bar: an icon that opens something. */
+@Composable
+private fun HeaderIconButton(
+    @DrawableRes icon: Int,
+    description: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier
+            .fillMaxHeight()
+            .width(48.dp)
+            .kitKatClickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painter = painterResource(icon),
+            contentDescription = description,
+            modifier = Modifier.size(24.dp),
+        )
+    }
+}
+
+/** Orders the library the way the Apps screen was asked to show it. */
+private fun sortApps(apps: List<ApkInfo>, sort: UiCustomization.AppSort): List<ApkInfo> {
+    val collator = Collator.getInstance()
+    return when (sort) {
+        UiCustomization.AppSort.NAME_ASC ->
+            apps.sortedWith { a, b -> collator.compare(a.label, b.label) }
+        UiCustomization.AppSort.NAME_DESC ->
+            apps.sortedWith { a, b -> collator.compare(b.label, a.label) }
+        UiCustomization.AppSort.DATE_NEWEST -> apps.sortedByDescending { it.modifiedMs }
+        UiCustomization.AppSort.DATE_OLDEST -> apps.sortedBy { it.modifiedMs }
+    }
+}
+
+/** The panel the sort action opens, in the shape of the era's context menu. */
+@Composable
+private fun AppsSortMenu(
+    anchor: Rect,
+    current: UiCustomization.AppSort,
+    onPick: (UiCustomization.AppSort) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val entries = listOf(
+        UiCustomization.AppSort.NAME_ASC to R.string.apps_sort_name_asc,
+        UiCustomization.AppSort.NAME_DESC to R.string.apps_sort_name_desc,
+        UiCustomization.AppSort.DATE_NEWEST to R.string.apps_sort_date_newest,
+        UiCustomization.AppSort.DATE_OLDEST to R.string.apps_sort_date_oldest,
+    )
+    Popup(
+        popupPositionProvider = ContextMenuPosition(anchor),
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = true),
+    ) {
+        Column(
+            Modifier
+                .width(232.dp)
+                .kitKatPopup()
+                .padding(vertical = 6.dp),
+        ) {
+            Text(
+                stringResource(R.string.apps_sort),
+                color = HoloDim,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(
+                    start = 14.dp,
+                    end = 14.dp,
+                    top = 6.dp,
+                    bottom = 6.dp,
+                ),
+            )
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .ninePatchBackground(rememberNinePatch(R.drawable.list_divider_holo_dark)),
+            )
+            for ((sort, label) in entries) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .kitKatClickable { onPick(sort) }
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        stringResource(label),
+                        color = if (sort == current) HoloBlue else HoloText,
+                        fontSize = 15.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (sort == current) {
+                        Image(
+                            painter = painterResource(R.drawable.btn_radio_on_holo_dark),
+                            contentDescription = null,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
                 }
             }
         }
