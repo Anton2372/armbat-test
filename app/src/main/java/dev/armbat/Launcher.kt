@@ -2187,6 +2187,9 @@ fun SettingsScreen(
     standalone: Boolean,
     resolution: GuestScreen.Resolution,
     refreshRate: Int,
+    renderScale: Int,
+    swapInterval: GuestGraphics.SwapInterval,
+    performanceHints: Boolean,
     imageMode: Int,
     channel: String,
     version: String,
@@ -2200,6 +2203,9 @@ fun SettingsScreen(
     onStandalone: (Boolean) -> Unit,
     onResolution: (GuestScreen.Resolution) -> Unit,
     onRefreshRate: (Int) -> Unit,
+    onRenderScale: (Int) -> Unit,
+    onSwapInterval: (GuestGraphics.SwapInterval) -> Unit,
+    onPerformanceHints: (Boolean) -> Unit,
     onImageMode: (Int) -> Unit,
     onOverlaySettings: () -> Unit,
     onMicroG: () -> Unit,
@@ -2223,6 +2229,8 @@ fun SettingsScreen(
     var muted by remember { mutableStateOf(LogFilter.muted(logContext)) }
     var resolutionOpen by remember { mutableStateOf(false) }
     var refreshRateOpen by remember { mutableStateOf(false) }
+    var renderScaleOpen by remember { mutableStateOf(false) }
+    var swapIntervalOpen by remember { mutableStateOf(false) }
     var imageModeOpen by remember { mutableStateOf(false) }
     var channelOpen by remember { mutableStateOf(false) }
     var counterOpen by remember { mutableStateOf(false) }
@@ -2323,6 +2331,30 @@ fun SettingsScreen(
                     title = stringResource(R.string.refresh_rate),
                     summary = refreshLabel(refreshRate),
                     onClick = { refreshRateOpen = true },
+                )
+                HoloDivider()
+                // The render scale trades shaded pixels for heat without
+                // touching the layout, so it sits with the canvas choices.
+                AospSettingsRow(
+                    icon = R.drawable.ic_settings_display,
+                    title = stringResource(R.string.resolution_scale),
+                    summary = renderScaleLabel(renderScale),
+                    onClick = { renderScaleOpen = true },
+                )
+                HoloDivider()
+                AospSettingsRow(
+                    icon = R.drawable.ic_settings_sync,
+                    title = stringResource(R.string.swap_interval),
+                    summary = swapIntervalLabel(swapInterval),
+                    onClick = { swapIntervalOpen = true },
+                )
+                HoloDivider()
+                AospSettingsRow(
+                    icon = R.drawable.ic_settings_development,
+                    title = stringResource(R.string.performance_hints),
+                    summary = stringResource(R.string.performance_hints_summary),
+                    onClick = { onPerformanceHints(!performanceHints) },
+                    trailing = { SettingsCheckMark(performanceHints) },
                 )
                 HoloDivider()
                 // The guest draws at its own size and the compositor stretches
@@ -2464,6 +2496,28 @@ fun SettingsScreen(
                     onRefreshRate(it)
                 },
                 onDismiss = { refreshRateOpen = false },
+            )
+        }
+
+        if (renderScaleOpen) {
+            RenderScaleDialog(
+                selected = renderScale,
+                onPick = {
+                    renderScaleOpen = false
+                    onRenderScale(it)
+                },
+                onDismiss = { renderScaleOpen = false },
+            )
+        }
+
+        if (swapIntervalOpen) {
+            SwapIntervalDialog(
+                selected = swapInterval,
+                onPick = {
+                    swapIntervalOpen = false
+                    onSwapInterval(it)
+                },
+                onDismiss = { swapIntervalOpen = false },
             )
         }
 
@@ -3143,6 +3197,23 @@ private fun refreshLabel(hz: Int): String =
         "$hz Hz"
     }
 
+/** The fraction of the window a guest renders into (see GuestGraphics). */
+@Composable
+private fun renderScaleLabel(percent: Int): String =
+    if (percent == GuestGraphics.SCALE_FULL) {
+        stringResource(R.string.resolution_scale_full)
+    } else {
+        stringResource(R.string.resolution_scale_value, percent)
+    }
+
+/** How the user's vsync choice reads (see GuestGraphics.SwapInterval). */
+@Composable
+private fun swapIntervalLabel(interval: GuestGraphics.SwapInterval): String = when (interval) {
+    GuestGraphics.SwapInterval.AUTO -> stringResource(R.string.swap_interval_auto)
+    GuestGraphics.SwapInterval.OFF -> stringResource(R.string.swap_interval_off)
+    GuestGraphics.SwapInterval.ON -> stringResource(R.string.swap_interval_on)
+}
+
 /** What the output effect does with the finished frame (see GuestImage). */
 @Composable
 private fun imageModeLabel(mode: Int): String = when (mode) {
@@ -3190,6 +3261,38 @@ private fun ResolutionDialog(
     ChoiceDialog(
         title = stringResource(R.string.screen_size),
         options = GuestScreen.Resolution.entries.map { it to resolutionLabel(it) },
+        selected = selected,
+        onPick = onPick,
+        onDismiss = onDismiss,
+    )
+}
+
+/** The render scales offered for every archive (see GuestGraphics.SCALES). */
+@Composable
+private fun RenderScaleDialog(
+    selected: Int,
+    onPick: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ChoiceDialog(
+        title = stringResource(R.string.resolution_scale),
+        options = GuestGraphics.SCALES.map { it to renderScaleLabel(it) },
+        selected = selected,
+        onPick = onPick,
+        onDismiss = onDismiss,
+    )
+}
+
+/** The three vsync policies (see GuestGraphics.SwapInterval). */
+@Composable
+private fun SwapIntervalDialog(
+    selected: GuestGraphics.SwapInterval,
+    onPick: (GuestGraphics.SwapInterval) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ChoiceDialog(
+        title = stringResource(R.string.swap_interval),
+        options = GuestGraphics.SwapInterval.entries.map { it to swapIntervalLabel(it) },
         selected = selected,
         onPick = onPick,
         onDismiss = onDismiss,

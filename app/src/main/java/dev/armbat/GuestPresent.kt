@@ -63,6 +63,14 @@ object GuestPresent {
         return count
     }
 
+    /**
+     * The vertical sync the container forces on the archive's own
+     * `eglSwapInterval` calls, or negative to leave the archive in charge. Set
+     * by the launcher before the guest starts (see GuestGraphics).
+     */
+    @Volatile
+    var forcedSwapInterval: Int = -1
+
     @Volatile
     private var cachedUnityRenderMethod: java.lang.reflect.Method? = null
 
@@ -219,6 +227,27 @@ object GuestPresent {
         noteFrame()
         present()
         return EGL14.eglSwapBuffers(display, surface)
+    }
+
+    /**
+     * `EGL10.eglSwapInterval`, with the container's policy applied.
+     *
+     * An archive that presents from Java asks the framework for its own vsync,
+     * and the call is rewritten to arrive here so the user's choice is not left
+     * to whichever value the archive happens to pass. The framework's answer is
+     * returned unchanged.
+     */
+    @JvmStatic
+    fun eglSwapInterval(egl: EGL10, display: EGLDisplay, interval: Int): Boolean {
+        val effective = if (forcedSwapInterval >= 0) forcedSwapInterval else interval
+        return egl.eglSwapInterval(display, effective)
+    }
+
+    /** `EGL14.eglSwapInterval`, which is static already. See the EGL10 variant. */
+    @JvmStatic
+    fun eglSwapInterval(display: android.opengl.EGLDisplay, interval: Int): Boolean {
+        val effective = if (forcedSwapInterval >= 0) forcedSwapInterval else interval
+        return EGL14.eglSwapInterval(display, effective)
     }
 
     /**

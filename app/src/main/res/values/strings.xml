@@ -163,6 +163,15 @@
 
     <string name="screen_size">Screen size</string>
     <string name="refresh_rate">Refresh rate</string>
+    <string name="resolution_scale">Render scale</string>
+    <string name="resolution_scale_full">Full resolution</string>
+    <string name="resolution_scale_value">%1$d%%</string>
+    <string name="swap_interval">Vertical sync</string>
+    <string name="swap_interval_auto">Auto - the app decides</string>
+    <string name="swap_interval_off">Off - render as fast as possible</string>
+    <string name="swap_interval_on">On - wait for the display</string>
+    <string name="performance_hints">Performance hints</string>
+    <string name="performance_hints_summary">Android 12+. Keeps CPU and GPU clocks steady to avoid micro-stutter.</string>
     <string name="resolution_auto">Auto - the app\'s own screen</string>
     <string name="resolution_native">Native - %1$d × %2$d</string>
     <string name="refresh_auto">Auto - the app\'s rate (60 Hz)</string>

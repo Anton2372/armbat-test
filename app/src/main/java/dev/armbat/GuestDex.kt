@@ -1394,6 +1394,22 @@ object GuestDex {
                 reference.parameterTypes,
                 reference.returnType,
             )
+        // The archive's own vsync request goes through the same helper so the
+        // user's swap interval choice is not lost on a Java-presented engine.
+        reference.name == "eglSwapInterval" && reference.definingClass in EGL_SWAP_CLASSES ->
+            ImmutableMethodReference(
+                GUEST_PRESENT,
+                reference.name,
+                listOf(EGL10_CLASS) + reference.parameterTypes,
+                reference.returnType,
+            )
+        reference.name == "eglSwapInterval" && reference.definingClass == EGL14_CLASS ->
+            ImmutableMethodReference(
+                GUEST_PRESENT,
+                reference.name,
+                reference.parameterTypes,
+                reference.returnType,
+            )
         reference.name == "setRenderer" &&
             (reference.definingClass == GL_SURFACE_VIEW_CLASS ||
                 reference.definingClass in glSurfaceViewOwners) &&
@@ -1416,7 +1432,7 @@ object GuestDex {
                 listOf(OBJECT_CLASS) + reference.parameterTypes,
                 reference.returnType,
             )
-                    reference.name == "nativeRender" &&
+        reference.name == "nativeRender" &&
             reference.definingClass == UNITY_PLAYER_CLASS &&
             reference.parameterTypes.isEmpty() &&
             reference.returnType == "Z" ->

@@ -1330,6 +1330,9 @@ class GuestLauncher(
         private var virtualWidth: Int,
         private var virtualHeight: Int,
         private val guest: Activity,
+        // The percentage of the window each guest surface renders into; the
+        // layout and the touch mapping never change with it (see GuestGraphics).
+        private var renderScale: Int = GuestGraphics.SCALE_FULL,
     ) : FrameLayout(context) {
         private var factor = 1f
         private var shiftX = 0f
@@ -1623,6 +1626,9 @@ class GuestLauncher(
             var placed = 0
             for (surface in surfaces) {
                 val control = surface.surfaceControl ?: continue
+                if (renderScale != GuestGraphics.SCALE_FULL) {
+                    applyRenderScale(surface)
+                }
                 val frame = surface.holder.surfaceFrame
                 if (!control.isValid || frame.width() <= 0 || frame.height() <= 0 ||
                     surface.width <= 0 || surface.height <= 0
@@ -1668,6 +1674,31 @@ class GuestLauncher(
             }
         }
 
+        /**
+         * Sizes a guest surface's buffer to the chosen fraction of its view.
+         *
+         * The buffer, not the view, is what shrinks: the guest's layout, its
+         * resources and the touch mapping all keep the window's own pixels, so
+         * the engine shades fewer of them and the compositor stretches the
+         * result to the panel exactly as it stretches a guest that renders below
+         * the window. The size is only written when it differs from what the
+         * holder already has, so the queued layout the platform runs after a
+         * resize is not fought every frame.
+         */
+        private fun applyRenderScale(surface: SurfaceView) {
+            if (surface.width <= 0 || surface.height <= 0) {
+                return
+            }
+            val wantedWidth = (surface.width * renderScale / 100).coerceAtLeast(1)
+            val wantedHeight = (surface.height * renderScale / 100).coerceAtLeast(1)
+            val frame = surface.holder.surfaceFrame
+            if (frame.width() == wantedWidth && frame.height() == wantedHeight) {
+                return
+            }
+            runCatching { surface.holder.setFixedSize(wantedWidth, wantedHeight) }
+                .onFailure { ArmbatLog.i(TAG, "guest render scale: $it") }
+        }
+
         private fun collectSurfaces(view: View, into: MutableList<SurfaceView>) {
             if (view is SurfaceView && view !== this) {
                 into.add(view)
@@ -1692,7 +1723,11 @@ class GuestLauncher(
 
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
             // This frame is the guest's window: the one place an event enters
-            // the archive, already in the archive's own pixels.
+            // the archive, already in the archive's own pixels. The mapping goes
+            // to the virtual pixels of the layout, not to the surface buffer, so
+            // a render scale that shrinks the buffer below the view does not
+            // move a single touch: the engine still hit-tests in the coordinate
+            // space it laid itself out in.
             if (!isEnabled) {
                 return false
             }
@@ -2202,6 +2237,10 @@ class GuestLauncher(
         var resolution: GuestScreen.Resolution,
         var widescreen: Boolean,
         val refreshRate: Float,
+        // The fraction of the window the guest surfaces render into and the
+        // vertical sync policy forced on the archive (see GuestGraphics).
+        val renderScale: Int,
+        val swapInterval: GuestGraphics.SwapInterval,
         val perfOverlay: Boolean,
         val overlayParts: Set<PerfOverlay.Part>,
         // The archive's own 64-bit activity image, when it ships one and no
@@ -2312,6 +2351,11 @@ class GuestLauncher(
             virtualSize(resolution, targetSdk, landscape, builtForXLarge, widescreen)
         val densityDpi = virtualDensity(resolution, minOf(virtualWidth, virtualHeight))
         val refreshRate = guestRefreshRate(GuestScreen.refreshRate(host, archivePackage))
+        // The graphics choices are read here with the screen and rate, for the
+        // same reason: the guest's window and its resources are built once, so a
+        // change made while it runs belongs to the next launch.
+        val renderScale = GuestGraphics.resolutionScale(host)
+        val swapInterval = GuestGraphics.swapInterval(host)
         val overlay = overlayConfig()
         AppCounter.running = archivePackage
         val overlayParts = overlay?.parts ?: AppCounter.panel(host, archivePackage)
@@ -2364,6 +2408,8 @@ class GuestLauncher(
             resolution = resolution,
             widescreen = widescreen,
             refreshRate = refreshRate,
+            renderScale = renderScale,
+            swapInterval = swapInterval,
             perfOverlay = perfOverlay,
             overlayParts = overlayParts,
             hostLibrary = hostLibrary,
@@ -2464,6 +2510,11 @@ class GuestLauncher(
             GuestImage.record(host, prepared.packageName),
         )
         GuestBitmaps.targetSdk = prepared.targetSdk
+        // The user's vertical sync policy, applied to the guest's own
+        // eglSwapInterval by the native side and, for an archive that presents
+        // from Java, by the helper its dex now calls (see GuestPresent).
+        GuestNatives.swapInterval(prepared.swapInterval.stored)
+        GuestPresent.forcedSwapInterval = prepared.swapInterval.stored
         val recordsFrames = PerfOverlay.Part.Fps in prepared.overlayParts ||
             PerfOverlay.Part.FrameTime in prepared.overlayParts
         GuestNatives.perfOverlay(prepared.perfOverlay && recordsFrames)
@@ -2656,6 +2707,12 @@ class GuestLauncher(
         // keeps the value current -- the panel can turn without the window's
         // shape changing.
         pushRotation()
+        // The frame hint keeps the scheduler from parking the render thread
+        // between frames; it is a no-op below API 31 and when the user turned it
+        // off (see PerformanceHints, GuestGraphics).
+        if (GuestGraphics.performanceHints(host)) {
+            PerformanceHints.start(host, prepared.refreshRate)
+        }
         val displays = host.getSystemService(DisplayManager::class.java)
         val listener = object : DisplayManager.DisplayListener {
             override fun onDisplayAdded(displayId: Int) = Unit
@@ -3194,7 +3251,13 @@ class GuestLauncher(
         // host ends instead: the window goes away while the guest keeps running
         // behind it. Registered first, the same finish() becomes the ordinary
         // "finish while creating" the queue already supports.
-        val frame = GuestFrame(host, session.virtualWidth, session.virtualHeight, activity)
+        val frame = GuestFrame(
+            host,
+            session.virtualWidth,
+            session.virtualHeight,
+            activity,
+            session.prepared.renderScale,
+        )
         val hosted = Hosted(hostedInfo(archive), activity, window, frame, request.requestCode)
         session.stack.addLast(hosted)
         try {
@@ -4218,6 +4281,12 @@ class GuestLauncher(
             }
         }
         displayListener = null
+        // No guest, no frame hint: the session names threads of the world that
+        // is being torn down. The forced vsync goes back to the guest's own
+        // choice until the next world sets it again.
+        PerformanceHints.stop()
+        GuestPresent.forcedSwapInterval = -1
+        GuestNatives.swapInterval(GuestGraphics.SwapInterval.AUTO.stored)
         // No guest, no requests: an activity an archive asks for while its
         // session is being torn down would otherwise be built on a released
         // display.

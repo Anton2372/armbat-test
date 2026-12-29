@@ -30,6 +30,7 @@
 
 #include "armbat/frame_diagnostics.h"
 #include "armbat/guest_arena.h"
+#include "armbat/guest_egl.h"
 #include "armbat/guest_container.h"
 #include "armbat/guest_input.h"
 #include "armbat/guest_stdio.h"
@@ -1679,6 +1680,14 @@ Java_dev_armbat_GuestNatives_imageDownscaled(JNIEnv* /*env*/, jclass /*self*/,
 extern "C" JNIEXPORT void JNICALL
 Java_dev_armbat_GuestNatives_imageMode(JNIEnv* /*env*/, jclass /*self*/, jint mode) {
     armbat::image::SetMode(mode);
+}
+
+// The swap interval the container forces on the guest's own eglSwapInterval
+// calls: -1 leaves the guest in charge, 0 and 1 override it. Read once before
+// the guest's first frame, so it is applied to every swap of the session.
+extern "C" JNIEXPORT void JNICALL
+Java_dev_armbat_GuestNatives_swapInterval(JNIEnv* /*env*/, jclass /*self*/, jint interval) {
+    armbat::SetForcedSwapInterval(interval);
 }
 
 // Called from GuestPresent, which the archive's own EGL code reaches through a

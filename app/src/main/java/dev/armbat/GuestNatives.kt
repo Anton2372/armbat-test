@@ -480,6 +480,13 @@ internal object GuestNatives {
     /** Switches the post-processing pass at the next frame without relaunching. */
     external fun imageMode(mode: Int)
 
+    /**
+     * The vertical sync the container forces on every guest `eglSwapInterval`
+     * call: -1 leaves the archive in charge, 0 asks for no sync and 1 asks for
+     * it. Read once before the guest's first frame (see GuestGraphics).
+     */
+    external fun swapInterval(interval: Int)
+
     /** Enables the native frame recorder for the performance overlay. */
     external fun perfOverlay(enabled: Boolean)
 

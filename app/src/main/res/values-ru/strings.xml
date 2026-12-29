@@ -162,6 +162,15 @@
 
     <string name="screen_size">Размер экрана</string>
     <string name="refresh_rate">Частота обновления</string>
+    <string name="resolution_scale">Масштаб рендера</string>
+    <string name="resolution_scale_full">Полное разрешение</string>
+    <string name="resolution_scale_value">%1$d%%</string>
+    <string name="swap_interval">Вертикальная синхронизация</string>
+    <string name="swap_interval_auto">Авто - решает приложение</string>
+    <string name="swap_interval_off">Выкл. - максимальная скорость</string>
+    <string name="swap_interval_on">Вкл. - ждать дисплей</string>
+    <string name="performance_hints">Подсказки производительности</string>
+    <string name="performance_hints_summary">Android 12+. Удерживает частоты CPU и GPU, убирая микрофризы.</string>
     <string name="resolution_auto">Авто - экран приложения</string>
     <string name="resolution_native">Собственный - %1$d × %2$d</string>
     <string name="refresh_auto">Авто - частота приложения (60 Гц)</string>

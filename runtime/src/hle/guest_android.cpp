@@ -38,6 +38,7 @@
 #include "armbat/guest_modules.h"
 #include "armbat/guest_properties.h"
 #include "armbat/frame_diagnostics.h"
+#include "armbat/guest_egl.h"
 #include "armbat/handles.h"
 #include "armbat/hle.h"
 #include "armbat/image_enhance.h"
@@ -57,6 +58,22 @@
 std::atomic<unsigned int> armbat_presented_frames{0};
 
 namespace armbat {
+
+namespace {
+
+// -1 leaves the guest in charge of its swap interval, 0 and 1 force it. Set by
+// the container before the guest's first frame (see guest_egl.h).
+std::atomic<int> g_forced_swap_interval{-1};
+
+}  // namespace
+
+void SetForcedSwapInterval(int interval) {
+    g_forced_swap_interval.store(interval, std::memory_order_release);
+}
+
+int ForcedSwapInterval() {
+    return g_forced_swap_interval.load(std::memory_order_acquire);
+}
 
 namespace {
 
@@ -2285,9 +2302,13 @@ void RegisterAndroidFunctions(HleRegistry& registry) {
     registry.Add("eglSwapInterval", [](HleCall& call) {
         using Function = int (*)(void*, int);
         const auto function = reinterpret_cast<Function>(EglSymbol("eglSwapInterval"));
+        // The container's own choice wins over the guest's: a user who asked for
+        // no vertical sync keeps it even for an archive that turns it back on
+        // itself, which is the whole point of the setting.
+        const int forced = ForcedSwapInterval();
+        const int interval = forced >= 0 ? forced : static_cast<int>(call.Arg(1));
         const int result = function != nullptr
-                               ? function(LookupHostHandle(call.Arg(0)),
-                                          static_cast<int>(call.Arg(1)))
+                               ? function(LookupHostHandle(call.Arg(0)), interval)
                                : 0;
         call.Return(static_cast<std::uint32_t>(result));
     });

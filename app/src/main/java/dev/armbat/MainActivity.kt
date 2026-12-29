@@ -501,6 +501,9 @@ class MainActivity : ComponentActivity() {
         var standalone by remember { mutableStateOf(LaunchMode.standalone(context)) }
         var resolution by remember { mutableStateOf(GuestScreen.resolution(context, null)) }
         var screenRate by remember { mutableStateOf(GuestScreen.refreshRate(context, null)) }
+        var renderScale by remember { mutableStateOf(GuestGraphics.resolutionScale(context)) }
+        var swapInterval by remember { mutableStateOf(GuestGraphics.swapInterval(context)) }
+        var performanceHints by remember { mutableStateOf(GuestGraphics.performanceHints(context)) }
         var imageMode by remember { mutableStateOf(GuestImage.mode(context)) }
         // Data import: the two files a game needs besides its own archive, which
         // a current platform no longer lets a file manager place by hand.
@@ -1320,6 +1323,9 @@ class MainActivity : ComponentActivity() {
                             standalone = standalone,
                             resolution = resolution,
                             refreshRate = screenRate,
+                            renderScale = renderScale,
+                            swapInterval = swapInterval,
+                            performanceHints = performanceHints,
                             imageMode = imageMode,
                             channel = channel,
                             version = version,
@@ -1367,6 +1373,18 @@ class MainActivity : ComponentActivity() {
                             onRefreshRate = { hz ->
                                 screenRate = hz
                                 GuestScreen.setRefreshRate(this@MainActivity, null, hz)
+                            },
+                            onRenderScale = { percent ->
+                                renderScale = percent
+                                GuestGraphics.setResolutionScale(this@MainActivity, percent)
+                            },
+                            onSwapInterval = { picked ->
+                                swapInterval = picked
+                                GuestGraphics.setSwapInterval(this@MainActivity, picked)
+                            },
+                            onPerformanceHints = { on ->
+                                performanceHints = on
+                                GuestGraphics.setPerformanceHints(this@MainActivity, on)
                             },
                             onImageMode = { picked ->
                                 imageMode = picked
