@@ -3511,6 +3511,20 @@ class GuestLauncher(
             "ime focus=${focus?.javaClass?.name} editor=${focus?.onCheckIsTextEditor()} " +
                 "editorsInTree=$editors editorClasses=$editorClasses",
         )
+        val attributes = host.window.attributes
+        ArmbatLog.i(
+            TAG,
+            "ime window: type=${attributes.type} flags=0x${Integer.toHexString(attributes.flags)} " +
+                "softInput=0x${Integer.toHexString(attributes.softInputMode)} " +
+                "token=${host.window.decorView.windowToken != null} " +
+                "focusable=${host.window.decorView.isFocusable}",
+        )
+        val imm = host.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+        ArmbatLog.i(
+            TAG,
+            "ime state: active=${imm?.isActive} accepting=${imm?.isAcceptingText} " +
+                "fullscreen=${imm?.isFullscreenMode}",
+        )
     }
 
     /**
