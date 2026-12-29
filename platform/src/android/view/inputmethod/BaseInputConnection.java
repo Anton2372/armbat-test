@@ -189,6 +189,16 @@ public class BaseInputConnection implements InputConnection {
     }
 
     @Override
+    public SurroundingText getSurroundingText(int beforeLength, int afterLength, int flags) {
+        return delegate == null ? null : delegate.getSurroundingText(beforeLength, afterLength, flags);
+    }
+
+    @Override
+    public boolean performSpellCheck() {
+        return delegate != null && delegate.performSpellCheck();
+    }
+
+    @Override
     public void closeConnection() {
         if (delegate != null) {
             delegate.closeConnection();
