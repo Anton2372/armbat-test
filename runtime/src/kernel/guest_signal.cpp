@@ -95,7 +95,23 @@ constexpr std::uint32_t kSyncFrameSize = 0x520;
 constexpr std::uint32_t kSyncSavedMaskOffset = 0x500;
 constexpr std::uint32_t kSyncMagicOffset = 0x508;
 constexpr std::uint32_t kSyncMagic = 0x53494752u;  // "SIGR"
+// The pc this frame was built for, next to the magic. The restore path
+// compares it with the uc_mcontext.arm_pc the handler left behind: equal means
+// the handler returned to the faulting instruction, which is the only shape of
+// a fault loop. A handler that rewrote arm_pc moved the thread elsewhere.
+constexpr std::uint32_t kSyncFaultPcOffset = 0x50c;
 constexpr std::uint32_t kHandlerStackSlack = 256;
+
+// Set by RestoreGuestSynchronousSignal when the last rt_sigreturn of a
+// synchronous frame restored the very pc that faulted: the handler finished
+// without moving execution off the faulting instruction, so a fault there
+// repeats. Only those repeats are a loop worth stopping. Mono turns a null
+// check into a NullReferenceException by rewriting uc_mcontext.arm_pc to the
+// catch clause and returns through rt_sigreturn as well, and a game can throw
+// and catch that same exception many times a second for as long as it plays
+// (LEGO Speedorz does, in its GUI loop), so a watchdog that counts every fault
+// at one pc stops healthy runs after ~22 s.
+thread_local bool g_sync_returned_to_fault = false;
 
 std::atomic<std::uint64_t> g_frame_used[kFrameWords];
 
@@ -364,25 +380,46 @@ bool DeliverGuestFault(A32Machine& machine, std::uint32_t address) {
         return false;
     }
 
-    // Watchdog against a guest that never gets past a fault: a runtime that
-    // turns faults into exceptions moves the context elsewhere and makes
-    // progress, so only an unchanged faulting pc + lr streak trips it. There is
-    // deliberately no per-run total cap: a null-check loop can fault often over
-    // a long run without ever being stuck.
+    // Watchdog against a guest that never gets past a fault. Only a handler
+    // that returns to the faulting instruction leaves the thread stuck, so only
+    // deliveries whose rt_sigreturn restored the faulting pc count. A runtime
+    // that turns faults into exceptions rewrites uc_mcontext.arm_pc and
+    // resumes at its catch clause, and the same null check can then run -- and
+    // be caught -- many times a second for as long as the game plays; there is
+    // deliberately no cap on that. Counting those instead used to stop healthy
+    // runs: Speedorz throws one caught NullReferenceException ~190 times per
+    // second through its GUI loop, which exhausted a 4096 counter in 22 s of
+    // shop screens.
     static constexpr int kRetryLimit = 4096;
     static thread_local std::uint32_t retry_pc = 0;
     static thread_local std::uint32_t retry_lr = 0;
     static thread_local int retries = 0;
+    static thread_local bool reported_return = false;
 
     const std::uint32_t fault_pc = machine.Reg(15);
     const std::uint32_t fault_lr = machine.Reg(14);
+    const bool returned_to_fault = g_sync_returned_to_fault;
+    g_sync_returned_to_fault = false;
     if (retry_pc == fault_pc && retry_lr == fault_lr) {
-        if (++retries > kRetryLimit) {
-            ARMBAT_LOG_ERROR("Armbat",
-                             "fault: 0x%08x faulted %d times from 0x%08x and every handler "
-                             "returned to it; stopping the run",
-                             retry_pc, retries, retry_lr);
-            return false;
+        if (returned_to_fault) {
+            if (!reported_return) {
+                reported_return = true;
+                ARMBAT_LOG_WARN("Armbat",
+                                "fault: handler at 0x%08x returned to the faulting "
+                                "instruction pc=0x%08x lr=0x%08x",
+                                GetGuestSignalAction(kSiSegv).handler, fault_pc, fault_lr);
+            }
+            if (++retries > kRetryLimit) {
+                ARMBAT_LOG_ERROR("Armbat",
+                                 "fault: 0x%08x faulted %d times from 0x%08x and every handler "
+                                 "returned to it; stopping the run",
+                                 retry_pc, retries, retry_lr);
+                return false;
+            }
+        } else {
+            // The handler unwound this fault elsewhere: the next fault at this
+            // pc is a fresh null check, not another turn of a loop.
+            retries = 0;
         }
     } else {
         retry_pc = fault_pc;
@@ -445,6 +482,11 @@ bool DeliverGuestSynchronousSignal(A32Machine& machine, int signal, int code,
     const std::uint64_t previous_mask = machine.BlockedSignals();
     *reinterpret_cast<std::uint64_t*>(arena.Ptr(frame + kSyncSavedMaskOffset)) = previous_mask;
     *reinterpret_cast<std::uint32_t*>(arena.Ptr(frame + kSyncMagicOffset)) = kSyncMagic;
+    *reinterpret_cast<std::uint32_t*>(arena.Ptr(frame + kSyncFaultPcOffset)) = fault_pc;
+    // A new delivery: until its rt_sigreturn says otherwise, the handler is
+    // assumed to move the thread somewhere else (or to abandon the frame
+    // through a longjmp), which is progress, not a loop.
+    g_sync_returned_to_fault = false;
 
     std::uint64_t during = previous_mask | action.mask;
     if ((action.flags & kSaNodefer) == 0 && signal >= 1 && signal <= 64) {
@@ -500,6 +542,13 @@ bool RestoreGuestSynchronousSignal(A32Machine& machine, std::uint32_t* restored_
         pc &= ~1u;
         cpsr |= kThumbCpsr;
     }
+    // The raw arm_pc the handler left, against the pc this frame was built
+    // for. Mono's NullReferenceException path rewrites arm_pc to the catch
+    // clause; a handler that left it on the faulting instruction came back to
+    // it, so the fault there repeats.
+    const std::uint32_t frame_fault_pc =
+        *reinterpret_cast<const std::uint32_t*>(arena.Ptr(frame + kSyncFaultPcOffset));
+    g_sync_returned_to_fault = (registers[15] == frame_fault_pc);
     const std::uint64_t previous_mask =
         *reinterpret_cast<const std::uint64_t*>(arena.Ptr(frame + kSyncSavedMaskOffset));
     *reinterpret_cast<std::uint32_t*>(arena.Ptr(frame + kSyncMagicOffset)) = 0;
