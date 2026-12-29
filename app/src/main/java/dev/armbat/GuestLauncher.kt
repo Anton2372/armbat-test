@@ -3465,6 +3465,17 @@ class GuestLauncher(
             }
             if (lift != keyboardLift) {
                 keyboardLift = lift
+                // The window must stay a normal IME target while the keyboard is
+                // up. Neither FLAG_NOT_FOCUSABLE nor FLAG_ALT_FOCUSABLE_IM is set
+                // (0x81810180 has FLAG_LAYOUT_INSET_DECOR, not the latter), but a
+                // guest or a platform path could still set one; both are cleared
+                // again here so the keypad keeps its own window.
+                if (lift > 0) {
+                    host.window.clearFlags(
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                            WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM,
+                    )
+                }
                 // Moved, not shrunk: a resized frame takes the guest's surface
                 // down, and a native engine (MCPE) stays black after that.
                 hosted?.frame?.translationY = -lift.toFloat()
