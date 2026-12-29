@@ -3,7 +3,6 @@ package dev.armbat
 import android.opengl.EGL14
 import android.opengl.GLSurfaceView
 import javax.microedition.khronos.egl.EGL10
-import javax.microedition.khronos.egl.EGL11
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLDisplay
 import javax.microedition.khronos.egl.EGLSurface
@@ -235,15 +234,24 @@ object GuestPresent {
      *
      * An archive that presents from Java asks the framework for its own vsync,
      * and the call is rewritten to arrive here so the user's choice is not left
-     * to whichever value the archive happens to pass. The method is declared on
-     * `EGL11`, the `EGL10` extension an archive calls it through, so the base
-     * receiver is cast before the call; an object that is only an `EGL10` has no
-     * such method and is answered the way a refused request is.
+     * to whichever value the archive happens to pass. The SDK's `EGL10` and
+     * `EGL11` interfaces do not declare the method at all -- only the runtime
+     * implementation does -- so it is looked up on the real object and answered
+     * the way a refused request is when it is absent.
      */
     @JvmStatic
     fun eglSwapInterval(egl: EGL10, display: EGLDisplay, interval: Int): Boolean {
         val effective = if (forcedSwapInterval >= 0) forcedSwapInterval else interval
-        return (egl as? EGL11)?.eglSwapInterval(display, effective) ?: false
+        return try {
+            val method = egl.javaClass.getMethod(
+                "eglSwapInterval",
+                EGLDisplay::class.java,
+                Int::class.java,
+            )
+            method.invoke(egl, display, effective) as? Boolean ?: false
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     /** `EGL14.eglSwapInterval`, which is static already. See the EGL10 variant. */
