@@ -3,6 +3,7 @@ package dev.armbat
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.LruCache
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
@@ -16,6 +17,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -511,6 +513,21 @@ internal val HoloButtonRule: Color
 internal val HoloRust: Color
     @Composable @ReadOnlyComposable get() = LocalArmbatTheme.current.palette.warning
 
+/**
+ * Decoded custom wallpapers, keyed by file path. A wallpaper can be as large as
+ * the display, so re-decoding it when the shell recomposes -- and again after it
+ * comes back from a screen that repainted the home -- is worth a small cache.
+ */
+private object WallpaperBitmapCache {
+    private val lru = LruCache<String, ImageBitmap>(4)
+
+    fun get(path: String): ImageBitmap? = lru.get(path)
+
+    fun put(path: String, bitmap: ImageBitmap) {
+        lru.put(path, bitmap)
+    }
+}
+
 /** Draws whatever wallpaper the active theme/choice resolves to. */
 @Composable
 fun WallpaperArtwork(visual: WallpaperVisual, modifier: Modifier = Modifier) {
@@ -524,12 +541,22 @@ fun WallpaperArtwork(visual: WallpaperVisual, modifier: Modifier = Modifier) {
                 contentScale = ContentScale.Crop,
             )
             is WallpaperVisual.File -> {
-                val bitmap by produceState<ImageBitmap?>(null, visual.path) {
-                    value = withContext(Dispatchers.IO) {
-                        runCatching {
-                            BitmapFactory.decodeFile(visual.path)?.asImageBitmap()
-                        }.getOrNull()
+                // A cached hit draws on the first frame; otherwise the decode
+                // runs on the IO dispatcher exactly once and is remembered.
+                val cached = remember(visual.path) { WallpaperBitmapCache.get(visual.path) }
+                val bitmap = cached ?: run {
+                    val loaded by produceState<ImageBitmap?>(null, visual.path) {
+                        val decoded = withContext(Dispatchers.IO) {
+                            runCatching {
+                                BitmapFactory.decodeFile(visual.path)?.asImageBitmap()
+                            }.getOrNull()
+                        }
+                        if (decoded != null) {
+                            WallpaperBitmapCache.put(visual.path, decoded)
+                        }
+                        value = decoded
                     }
+                    loaded
                 }
                 bitmap?.let {
                     Image(

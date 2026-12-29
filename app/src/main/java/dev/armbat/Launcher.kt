@@ -3,6 +3,7 @@ package dev.armbat
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.LruCache
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
@@ -226,17 +227,53 @@ internal fun AppIcon(iconPath: String?, label: String, modifier: Modifier = Modi
     }
 }
 
+/**
+ * Decoded launcher icons, kept across recompositions and screens so a tile that
+ * leaves and re-enters the viewport does not decode the same PNG again. The key
+ * is the cached PNG's path, which already carries the package and the version,
+ * so [clear] is what the icon-cache reset uses to drop stale files and their
+ * in-memory copies together.
+ */
+internal object ApkIconCache {
+    private val lru = LruCache<String, ImageBitmap>(64)
+
+    fun get(path: String): ImageBitmap? = lru.get(path)
+
+    fun put(path: String, bitmap: ImageBitmap) {
+        lru.put(path, bitmap)
+    }
+
+    fun clear() {
+        lru.evictAll()
+    }
+}
+
 @Composable
 fun rememberApkIcon(app: ApkInfo): ImageBitmap? = rememberApkIcon(app.iconPath)
 
+/**
+ * The bitmap of a cached icon, decoded off the main thread once and then held
+ * in [ApkIconCache]. A path that was already decoded returns its bitmap
+ * synchronously, so scrolling back over a seen tile never flashes the letter
+ * fallback of a still-loading icon.
+ */
 @Composable
 fun rememberApkIcon(iconPath: String?): ImageBitmap? {
+    if (iconPath == null) {
+        return null
+    }
+    val remembered = remember(iconPath) { ApkIconCache.get(iconPath) }
+    if (remembered != null) {
+        return remembered
+    }
     val bitmap by produceState<ImageBitmap?>(null, iconPath) {
-        value = withContext(Dispatchers.IO) {
-            iconPath
-                ?.let { path -> runCatching { BitmapFactory.decodeFile(path) }.getOrNull() }
-                ?.asImageBitmap()
+        val decoded = withContext(Dispatchers.IO) {
+            runCatching { BitmapFactory.decodeFile(iconPath) }.getOrNull()?.asImageBitmap()
         }
+        if (decoded != null) {
+            ApkIconCache.put(iconPath, decoded)
+        }
+        value = decoded
     }
     return bitmap
 }
@@ -856,15 +893,24 @@ fun HomeScreen(
     onAddData: () -> Unit,
     onSettings: () -> Unit,
     onApps: () -> Unit,
+    onRefresh: () -> Unit,
 ) {
     val searchFocus = remember { FocusRequester() }
     // Same idea as Launcher3's dynamic grid: larger screens get more cells
-    // instead of four rows stretched across the whole workspace.
+    // instead of four rows stretched across the whole workspace. The cell count
+    // only depends on the window, so it is recomputed when that changes rather
+    // than on every recomposition of the grid.
     val configuration = LocalConfiguration.current
-    val columns = maxOf(COLUMNS, (configuration.screenWidthDp / 86f).roundToInt())
-    val contentHeightDp = maxOf(320, configuration.screenHeightDp - 226)
-    val rows = maxOf(ROWS, (contentHeightDp / 100f).roundToInt())
-    val cellHeight = (contentHeightDp / rows).dp
+    val columns = remember(configuration) {
+        maxOf(COLUMNS, (configuration.screenWidthDp / 86f).roundToInt())
+    }
+    val contentHeightDp = remember(configuration) {
+        maxOf(320, configuration.screenHeightDp - 226)
+    }
+    val rows = remember(contentHeightDp) {
+        maxOf(ROWS, (contentHeightDp / 100f).roundToInt())
+    }
+    val cellHeight = remember(contentHeightDp, rows) { (contentHeightDp / rows).dp }
     // A search shows apps only; the home grid draws every folder first, then the
     // apps that no folder holds. The grid is one flat list, so the two kinds of
     // cell share the same paging.
@@ -900,6 +946,19 @@ fun HomeScreen(
                     focusRequester = searchFocus,
                     modifier = Modifier.weight(1f),
                 )
+                Spacer(Modifier.width(4.dp))
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .kitKatClickable(onClick = onRefresh),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_menu_refresh),
+                        contentDescription = stringResource(R.string.apps_refresh_icons),
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
                 Spacer(Modifier.width(4.dp))
                 Box(
                     Modifier
@@ -3940,7 +3999,6 @@ fun AppsScreen(
     running: String?,
     sort: UiCustomization.AppSort,
     onSort: (UiCustomization.AppSort) -> Unit,
-    onRefresh: () -> Unit,
     onLaunch: (ApkInfo) -> Unit,
     onMenu: (ApkInfo, Rect) -> Unit,
     onBack: () -> Unit = {},
@@ -3955,11 +4013,6 @@ fun AppsScreen(
                 description = stringResource(R.string.apps_sort),
                 modifier = Modifier.onGloballyPositioned { sortBounds = it.boundsInWindow() },
                 onClick = { sortAnchor = sortBounds },
-            )
-            HeaderIconButton(
-                icon = R.drawable.ic_menu_refresh,
-                description = stringResource(R.string.apps_refresh_icons),
-                onClick = onRefresh,
             )
         }
         LazyVerticalGrid(

@@ -313,8 +313,9 @@ object ApkResources {
      *
      * The icons live in one directory next to the data; removing the tree is
      * enough to make the next read of every archive rebuild its PNG, which is
-     * what the Apps screen's refresh asks for after the archives were replaced
-     * or the cache went stale without a version change.
+     * what the launcher's refresh action asks for after the archives were
+     * replaced or the cache went stale without a version change. The decoded
+     * bitmaps [ApkIconCache] holds are dropped alongside it by the caller.
      */
     fun clearIconCache(context: Context) {
         runCatching { File(context.filesDir, "icons").deleteRecursively() }

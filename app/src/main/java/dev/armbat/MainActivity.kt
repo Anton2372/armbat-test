@@ -1,8 +1,10 @@
 package dev.armbat
 
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
@@ -32,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -530,6 +534,25 @@ class MainActivity : ComponentActivity() {
         }
 
         /**
+         * Drops the cached icons and reads the library again.
+         *
+         * Both the PNGs on disk and the decoded bitmaps in memory go at once:
+         * leaving the in-memory copies behind would redraw the old artwork from
+         * the compose cache even though the files it came from are gone. The
+         * deletion touches every icon, so it runs off the main thread; the
+         * rescan and dex warm follow on the same path [refresh] always uses.
+         */
+        fun clearIconsAndReload() {
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    ApkResources.clearIconCache(context)
+                    ApkIconCache.clear()
+                }
+                refresh()
+            }
+        }
+
+        /**
          * Asks the chosen channel whether something newer exists.
          *
          * The launch check is quiet unless there is something to offer; the
@@ -849,6 +872,38 @@ class MainActivity : ComponentActivity() {
             onDispose { onResumed = null }
         }
 
+        // The archives live on the shared storage, which the platform can mount
+        // and unmount while the launcher is on screen. The receiver is tied to
+        // the composition: it is registered when the shell appears and dropped
+        // in onDispose, so a volume change after the shell is gone never reaches
+        // a torn-down screen, and a reader that leaves does not leak here.
+        DisposableEffect(Unit) {
+            val storageReceiver = object : BroadcastReceiver() {
+                override fun onReceive(receiverContext: Context?, intent: Intent?) {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { ApkIconCache.clear() }
+                        refresh()
+                    }
+                }
+            }
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_MEDIA_MOUNTED)
+                addAction(Intent.ACTION_MEDIA_UNMOUNTED)
+                addAction(Intent.ACTION_MEDIA_EJECT)
+                addAction(Intent.ACTION_MEDIA_REMOVED)
+                addDataScheme("file")
+            }
+            ContextCompat.registerReceiver(
+                context,
+                storageReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            onDispose {
+                runCatching { context.unregisterReceiver(storageReceiver) }
+            }
+        }
+
         // One import path for both the file picker and an APK opened from
         // outside the container, so a tap on an archive behaves the same way
         // wherever it happens.
@@ -1123,7 +1178,10 @@ class MainActivity : ComponentActivity() {
             pendingImport = null
         }
 
-        val filtering = query.isNotBlank()
+        // A derived state, so typing a character that does not change whether
+        // the query is blank does not recompose the screens that only care
+        // about the flag rather than the text itself.
+        val filtering by remember { derivedStateOf { query.isNotBlank() } }
         // An app a folder holds is drawn inside that folder, not on the grid; a
         // search still reaches every app, folders or not.
         val folderPackages = remember(folders) { folders.flatMap { it.packages }.toSet() }
@@ -1227,6 +1285,7 @@ class MainActivity : ComponentActivity() {
                             onAddData = { dataPicker.launch(arrayOf("*/*")) },
                             onSettings = { screen = Screen.Settings },
                             onApps = { screen = Screen.Apps },
+                            onRefresh = { clearIconsAndReload() },
                         )
 
                         is Screen.Details -> DetailsScreen(
@@ -1377,14 +1436,6 @@ class MainActivity : ComponentActivity() {
                             onSort = { picked ->
                                 appSort = picked
                                 UiCustomization.setAppSort(context, picked)
-                            },
-                            onRefresh = {
-                                scope.launch {
-                                    withContext(Dispatchers.IO) {
-                                        ApkResources.clearIconCache(context)
-                                    }
-                                    refresh()
-                                }
                             },
                             onLaunch = { run(it) },
                             onMenu = { app, anchor ->
