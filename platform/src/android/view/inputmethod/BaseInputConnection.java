@@ -1,6 +1,7 @@
 package android.view.inputmethod;
 
 import android.os.Bundle;
+import android.os.Handler;
 import android.text.Editable;
 import android.view.KeyEvent;
 import android.view.View;
@@ -186,6 +187,11 @@ public class BaseInputConnection implements InputConnection {
     @Override
     public boolean requestCursorUpdates(int cursorUpdateMode) {
         return delegate != null && delegate.requestCursorUpdates(cursorUpdateMode);
+    }
+
+    @Override
+    public Handler getHandler() {
+        return delegate == null ? null : delegate.getHandler();
     }
 
     @Override
