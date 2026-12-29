@@ -1355,6 +1355,7 @@ class GuestLauncher(
         private var observing: ViewTreeObserver? = null
         private var initialLayoutDone = false
         private var overlay: PerfOverlayView? = null
+        private var overlayParams: WindowManager.LayoutParams? = null
         private var overlayActive = false
         private var announcedWidth = 0
         private var announcedHeight = 0
@@ -1394,8 +1395,38 @@ class GuestLauncher(
                 params.layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             }
+            overlayParams = params
             runCatching { windowManager()?.addView(view, params) }
                 .onFailure { ArmbatLog.w(TAG, "perf overlay window: $it") }
+        }
+
+        /**
+         * Keeps the overlay's own window out of the soft keyboard's way.
+         *
+         * The overlay is a panel window of its own so the archive's surfaces
+         * cannot cover it, and it is a full-screen one so the panel can be drawn
+         * anywhere. While the keyboard is up, a full-screen not-touchable panel
+         * above the IME is an untrusted occlusion: the system blocks every touch
+         * on the keyboard -- its keys do not even light up -- and says the app is
+         * not optimized for the platform. The window is shrunk to the room above
+         * the keyboard instead, so it never sits over the IME. A window without
+         * its own size, or one that is not shown, needs nothing.
+         */
+        fun setOverlayKeyboardLift(lift: Int) {
+            val params = overlayParams ?: return
+            val height = if (lift > 0) {
+                context.resources.displayMetrics.heightPixels - lift
+            } else {
+                WindowManager.LayoutParams.MATCH_PARENT
+            }
+            if (params.height == height) {
+                return
+            }
+            params.height = height
+            overlay?.let { view ->
+                runCatching { windowManager()?.updateViewLayout(view, params) }
+                    .onFailure { ArmbatLog.w(TAG, "perf overlay keyboard: $it") }
+            }
         }
 
         private fun windowManager(): WindowManager? =
@@ -3442,9 +3473,6 @@ class GuestLauncher(
 
     private var keyboardLift = 0
 
-    /** How far the guest is lifted for the soft keyboard; zero when it is down. */
-    fun imeLift(): Int = keyboardLift
-
     private fun watchSoftKeyboard(root: View) {
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val ime = insets.getInsets(
@@ -3476,6 +3504,10 @@ class GuestLauncher(
                             WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM,
                     )
                 }
+                // The overlay's own panel window must not cover the keyboard
+                // (see setOverlayKeyboardLift): a full-screen not-touchable
+                // window above the IME blocks every touch on it.
+                hosted?.frame?.setOverlayKeyboardLift(lift)
                 // Moved, not shrunk: a resized frame takes the guest's surface
                 // down, and a native engine (MCPE) stays black after that.
                 hosted?.frame?.translationY = -lift.toFloat()

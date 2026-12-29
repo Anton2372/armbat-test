@@ -365,28 +365,6 @@ class GuestActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
-    private var touchTrace = 0
-
-    /**
-     * Records the touches that reach the host window. A touch on the system
-     * keyboard belongs to the keyboard's own window and never arrives here; a
-     * trace of it means the keypad is drawn under (or beside) this window and
-     * the touch is being delivered to the wrong one.
-     */
-    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
-        // Only while the keyboard is up: a touch then belongs to the keyboard's
-        // own window and must not arrive here at all.
-        if (guest.imeLift() > 0 && touchTrace < 60) {
-            touchTrace++
-            ArmbatLog.i(
-                TAG,
-                "touch: action=${ev.actionMasked} x=${ev.x} y=${ev.y} raw=${ev.rawX},${ev.rawY} " +
-                    "obj=${ev.javaClass.simpleName}",
-            )
-        }
-        return super.dispatchTouchEvent(ev)
-    }
-
     /** Records who closes the guest's window. */
     override fun finish() {
         ArmbatLog.i(TAG, "host finish called:\n" + android.util.Log.getStackTraceString(Throwable()))
