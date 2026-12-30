@@ -2173,10 +2173,8 @@ struct JniBridge::Impl {
                 mirror.handed_out = true;
                 mirror.written = 0;
                 ++mirror_pending;
-                if (const ForeignCopy copied =
-                        CopyForeign(arena.Ptr(mirror.guest), host, java_owned, true);
-                    copied.moved < java_owned) {
-                    NoteRefreshShort(mirror, copied.moved, java_owned);
+                if (java_owned > 0) {
+                    std::memcpy(arena.Ptr(mirror.guest), host, java_owned);
                 }
             }
             mirror_owned = true;
@@ -2197,9 +2195,10 @@ struct JniBridge::Impl {
             spent->owner = thread;
             spent->written = 0;
             mirror_owned = true;
-            const std::size_t moved =
-                CopyForeign(arena.Ptr(spent->guest), host,
-                            static_cast<std::size_t>(bytes_needed), true).moved;
+            const auto moved = static_cast<std::size_t>(bytes_needed);
+            if (moved > 0) {
+                std::memcpy(arena.Ptr(spent->guest), host, moved);
+            }
             if (moved < spent->block) {
                 // Clear the unfilled part and the block's tail so no bytes
                 // from the old buffer remain readable through a stale address.
@@ -2237,13 +2236,9 @@ struct JniBridge::Impl {
         // The buffer is held for as long as its copy is reachable: the collector
         // frees the host memory as soon as the Java side lets go of it, and the
         // flush writes straight into that memory.
-        const std::size_t moved =
-            CopyForeign(arena.Ptr(guest), host, static_cast<std::size_t>(bytes_needed), true)
-                .moved;
-        if (moved < bytes_needed) {
-            // Fresh pages are already zero past this; the first refresh retries it.
-            std::memset(arena.Ptr(guest) + moved, 0,
-                        static_cast<std::size_t>(bytes_needed) - moved);
+        const auto moved = static_cast<std::size_t>(bytes_needed);
+        if (moved > 0) {
+            std::memcpy(arena.Ptr(guest), host, moved);
         }
         mirrors.push_back(
             DirectMirror{kept, host, guest, bytes_needed, block, true, MirrorThread()});
@@ -2393,10 +2388,8 @@ struct JniBridge::Impl {
                 continue;
             }
             const std::size_t java_owned = JavaOwned(mirror);
-            if (const ForeignCopy copied =
-                    CopyForeign(arena.Ptr(mirror.guest), mirror.host, java_owned, true);
-                copied.moved < java_owned) {
-                NoteRefreshShort(mirror, copied.moved, java_owned);
+            if (java_owned > 0) {
+                std::memcpy(arena.Ptr(mirror.guest), mirror.host, java_owned);
             }
         }
     }
