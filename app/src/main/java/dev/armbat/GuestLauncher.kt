@@ -4095,7 +4095,7 @@ class GuestLauncher(
         val hosted = hosted ?: return
         // Regaining the focus is the moment a surface the keyboard took down
         // while the window was unfocused can be rebuilt.
-        if (hasFocus && !GuestNatives.hasWindow()) {
+        if (hasFocus && GuestNatives.nativeWindowOpened && !GuestNatives.hasWindow()) {
             hosted.frame.recreateGuestSurface()
         }
         if (hasFocus && focusPaused) {
@@ -4369,6 +4369,7 @@ class GuestLauncher(
         // callbacks must not outlive the session that started it.
         runCatching { session?.context?.destroyGuestServices() }
         GuestActivityThread.unbind()
+        GuestNatives.nativeWindowOpened = false
         this.session = null
         launchContext = null
         // The library is a list, and a list belongs to whatever way the user

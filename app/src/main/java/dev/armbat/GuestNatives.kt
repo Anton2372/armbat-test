@@ -267,6 +267,16 @@ internal object GuestNatives {
         sdk: Int,
     ): String
 
+    /** True once an ANativeActivity window has been created in this session. */
+    @Volatile
+    var nativeWindowOpened: Boolean = false
+
+    /** The surface exists: the archive's ANativeActivity gets its window. */
+    fun onWindowCreated(surface: Surface?) {
+        nativeWindowOpened = true
+        windowCreated(surface)
+    }
+
     /** The surface exists: the archive's ANativeActivity gets its window. */
     external fun windowCreated(surface: Surface?)
 
