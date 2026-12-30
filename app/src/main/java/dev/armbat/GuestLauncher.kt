@@ -28,7 +28,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.graphics.PixelFormat
 import android.os.StrictMode
 import android.view.Display
 import android.view.Gravity
