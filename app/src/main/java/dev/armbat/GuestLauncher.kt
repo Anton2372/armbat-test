@@ -20,6 +20,7 @@ import android.content.res.Configuration
 import android.content.res.Resources
 import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
+import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Region
 import android.hardware.display.DisplayManager
@@ -28,7 +29,9 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.graphics.PixelFormat
+import android.os.StrictMode
 import android.view.Display
+import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
@@ -409,12 +412,15 @@ class GuestLauncher(
                 guestLibraryDir,
                 { dataDir.path },
                 baseContext.packageName,
-                GuestServicesFramework.shown(baseContext, guestPackage),
                 microGPackages,
             )
         }
 
         override fun getPackageManager(): android.content.pm.PackageManager = guestPackageManager
+
+        /** Whether a launch error names a Google package this guest asked for and lacked. */
+        fun missingGooglePackageMentioned(message: String): Boolean =
+            guestPackageManager.missingGooglePackageMentioned(message)
 
         /**
          * The providers the archive declares in its own manifest, hosted in
@@ -428,6 +434,10 @@ class GuestLauncher(
          */
         private val guestContentProviders: GuestContentProviders by lazy {
             GuestContentProviders(this, guestLoader, guestPackage, guestProviders)
+        }
+
+        fun startGuestContentProviders() {
+            guestContentProviders.start()
         }
 
         /**
@@ -516,6 +526,7 @@ class GuestLauncher(
                     )
             }
             if (guestPackageManager.isAbsentPackage(packageName)) {
+                guestPackageManager.noteAbsentPackage(packageName)
                 throw android.content.pm.PackageManager.NameNotFoundException(
                     "$packageName is not installed",
                 )
@@ -1363,7 +1374,7 @@ class GuestLauncher(
         private var announcedHeight = 0
 
         fun addPerfOverlay(targetRate: Float, parts: Set<PerfOverlay.Part>) {
-            if (overlay != null) {
+            if (overlay != null || parts.isEmpty()) {
                 return
             }
             // The overlay's DISP row reports the buffer the guest actually
@@ -1937,6 +1948,8 @@ class GuestLauncher(
     }
 
     private var session: Session? = null
+    /** Context for the launch before a session owns it; cleared once handed off. */
+    private var launchContext: GuestContext? = null
     private var hosted: Hosted? = null
     // Frames stay attached while covered, so their EGL contexts survive.
     private var frameHost: FrameLayout? = null
@@ -1987,6 +2000,9 @@ class GuestLauncher(
 
     /** Whether windows focus their first view as for the archive's target. */
     private var initialFocusApplied = false
+
+    /** The main thread policy replaced for an archive predating Honeycomb. */
+    private var restoredThreadPolicy: StrictMode.ThreadPolicy? = null
 
     /**
      * The service this launcher started, and the binding that ties the service
@@ -2535,6 +2551,15 @@ class GuestLauncher(
         val recordsFrames = PerfOverlay.Part.Fps in prepared.overlayParts ||
             PerfOverlay.Part.FrameTime in prepared.overlayParts
         GuestNatives.perfOverlay(prepared.perfOverlay && recordsFrames)
+        // The process got the container's StrictMode policy, whose
+        // NetworkOnMainThreadException did not exist for archives predating HC.
+        if (prepared.targetSdk < Build.VERSION_CODES.HONEYCOMB) {
+            if (restoredThreadPolicy == null) {
+                restoredThreadPolicy = StrictMode.getThreadPolicy()
+            }
+            StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.LAX)
+            ArmbatLog.i(TAG, "guest thread policy relaxed for targetSdk ${prepared.targetSdk}")
+        }
         // Since Android 10 an index past the end of a SparseArray throws, but
         // only for an application that targets 10 or later: ActivityThread
         // sets UtilConfig from the targetSdkVersion when it binds the
@@ -2628,6 +2653,7 @@ class GuestLauncher(
             prepared.packageName,
             startGuest = { startGuestActivity(it, -1) },
         )
+        launchContext = context
         // The archive's own libraries are mapped here and not on the thread that
         // read the dex: mapping runs their initializers, and native code that
         // records the thread it was loaded on records the main thread on a
@@ -2718,6 +2744,7 @@ class GuestLauncher(
         }
         val session = Session(prepared, context, application, virtualWidth, virtualHeight)
         this.session = session
+        launchContext = null
         // The guest's display cannot be rotated, so the runtime is told how the
         // phone actually stands: the host's sensors report in the panel's frame,
         // and the runtime turns them into the guest's screen frame. The listener
@@ -3994,12 +4021,31 @@ class GuestLauncher(
                     start(ready)
                     null
                 } catch (error: Throwable) {
+                    restoreThreadPolicy()
                     ArmbatLog.e(TAG, "guest launch failed", error)
                     host.window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
-                    "${error.javaClass.simpleName}: ${error.message ?: host.getString(R.string.error_no_message)}"
+                    launchFailureMessage(error)
                 })
             }
         }, "armbat-launch").start()
+    }
+
+    /** Shows a microG hint when the launch error is a missing Google package query. */
+    private fun launchFailureMessage(error: Throwable): String {
+        val reason = error.message ?: host.getString(R.string.error_no_message)
+        val detail = "${error.javaClass.simpleName}: $reason"
+        val context = launchContext ?: session?.context
+        launchContext = null
+        if (context == null || !context.missingGooglePackageMentioned(detail)) {
+            return detail
+        }
+        val microG = MicroGComponents.installed(host)
+        val message = when {
+            microG == null -> R.string.error_microg_install
+            !MicroGComponents.isEnabled(host) -> R.string.error_microg_enable
+            else -> return detail
+        }
+        return host.getString(message)
     }
 
     private fun stage(value: LaunchStage) {
@@ -4325,6 +4371,7 @@ class GuestLauncher(
         runCatching { session?.context?.destroyGuestServices() }
         GuestActivityThread.unbind()
         this.session = null
+        launchContext = null
         // The library is a list, and a list belongs to whatever way the user
         // holds the phone; the archive's orientation only applies while it runs.
         runCatching { host.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
@@ -4359,6 +4406,7 @@ class GuestLauncher(
             initialFocusApplied = false
             setInitialFocus(host.applicationInfo.targetSdkVersion < Build.VERSION_CODES.P)
         }
+        restoreThreadPolicy()
         // A session that never built a world leaves the process usable.
         releaseWorld()
         // The teardown finished before the deadline: the watchdog must not end
@@ -4367,14 +4415,6 @@ class GuestLauncher(
         endWorld()
     }
 
-    /**
-     * Ends the process if the guest's teardown blocks on this thread.
-     *
-     * The lifecycle callbacks are guest code and one of them may never return
-     * (Angry Birds Go blocks in onDestroy on a network login). This runs beside
-     * the teardown and kills the process if the teardown is still in progress
-     * after [TEARDOWN_WATCHDOG_MS]; [destroy] interrupts it on a normal finish.
-     */
     private fun teardownWatchdog(): Thread {
         val watchdog = Thread watchdog@{
             try {
@@ -4390,6 +4430,14 @@ class GuestLauncher(
         watchdog.isDaemon = true
         watchdog.start()
         return watchdog
+    }
+
+    private fun restoreThreadPolicy() {
+        restoredThreadPolicy?.let { policy ->
+            restoredThreadPolicy = null
+            StrictMode.setThreadPolicy(policy)
+            ArmbatLog.i(TAG, "container thread policy restored")
+        }
     }
 
     /** Sets the switch View and ViewRootImpl take from the target; false if it could not. */
@@ -5112,6 +5160,8 @@ class GuestLauncher(
             // from inside its own onCreate as well, so publish it before that call.
             context.guestApplication = application
             GuestActivityThread.bind(application)
+            // Manifest providers run after the process is attached and before Application.onCreate.
+            context.startGuestContentProviders()
             // The dex a protector unpacks in attachBaseContext is what the
             // activity is then resolved from; onCreate may fail after that
             // (see above) without undoing it, so the failure is logged and the

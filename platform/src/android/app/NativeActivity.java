@@ -112,7 +112,9 @@ public class NativeActivity extends Activity implements SurfaceHolder.Callback2 
 
     @Override
     public void surfaceRedrawNeeded(SurfaceHolder holder) {
-        // surfaceChanged already asks the engine to redraw.
+        if (!destroyed) {
+            call("windowRedrawNeeded", null, null);
+        }
     }
 
     @Override

@@ -280,6 +280,9 @@ internal object GuestNatives {
      */
     external fun windowResized()
 
+    /** The surface needs a redraw without changing size. */
+    external fun windowRedrawNeeded()
+
     /**
      * Whether the archive still has a window. The Java SurfaceView's holder can
      * keep reporting a valid surface for one the container has already been
