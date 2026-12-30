@@ -2153,7 +2153,6 @@ struct JniBridge::Impl {
             remembered.capacity = capacity;
             remembered.bytes = bytes;
         }
-        const jlong capacity = remembered.capacity;
         const std::uint64_t bytes_needed = remembered.bytes;
         static std::atomic<int> big{0};
         if (bytes_needed >= 65536 && big.fetch_add(1, std::memory_order_relaxed) < 8) {
@@ -2166,16 +2165,19 @@ struct JniBridge::Impl {
             if (mirror.host != host || mirror.capacity != bytes_needed || mirror.owner != thread) {
                 continue;
             }
-            // One the last boundary could not finish writing back is still
-            // handed out, and its undelivered bytes are the guest's.
-            const std::size_t java_owned = JavaOwned(mirror);
-            mirror.handed_out = true;
-            mirror.written = 0;
-            ++mirror_pending;
-            if (const ForeignCopy copied =
-                    CopyForeign(arena.Ptr(mirror.guest), host, java_owned, true);
-                copied.moved < java_owned) {
-                NoteRefreshShort(mirror, copied.moved, java_owned);
+            // Skip redundant host->guest copies when this mirror is already
+            // handed out on the current native turn (Java has not run since
+            // the previous GetDirectBufferAddress call).
+            if (!mirror.handed_out) {
+                const std::size_t java_owned = JavaOwned(mirror);
+                mirror.handed_out = true;
+                mirror.written = 0;
+                ++mirror_pending;
+                if (const ForeignCopy copied =
+                        CopyForeign(arena.Ptr(mirror.guest), host, java_owned, true);
+                    copied.moved < java_owned) {
+                    NoteRefreshShort(mirror, copied.moved, java_owned);
+                }
             }
             mirror_owned = true;
             return mirror.guest;
