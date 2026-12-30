@@ -1054,6 +1054,27 @@ struct JniBridge::Impl {
         static thread_local const char token = 0;
         return reinterpret_cast<std::uintptr_t>(&token);
     }
+    // The last direct buffer this thread resolved. Unity asks for the same
+    // ByteBuffer address tens of thousands of times while changing scenes;
+    // answering here costs no JNI call and no lock. A hit is invalidated at
+    // every boundary that can change what Java sees or wrote (FlushDirectBuffers,
+    // RefreshDirectBuffers and after a Java call the guest made).
+    struct DirectBufferCache {
+        jobject buffer = nullptr;
+        std::byte* host = nullptr;
+        std::uint32_t guest = 0;
+    };
+    static inline thread_local DirectBufferCache direct_buffer_cache{};
+    static void InvalidateDirectBufferCache() {
+        direct_buffer_cache.buffer = nullptr;
+        direct_buffer_cache.host = nullptr;
+        direct_buffer_cache.guest = 0;
+    }
+    static void CacheDirectBuffer(jobject buffer, std::byte* host, std::uint32_t guest) {
+        direct_buffer_cache.buffer = buffer;
+        direct_buffer_cache.host = host;
+        direct_buffer_cache.guest = guest;
+    }
     // Handed out by this thread and not yet written back.
     static inline thread_local std::size_t mirror_pending = 0;
     // Set once this thread creates or adopts a mirror; stale true only costs a scan.
@@ -2099,6 +2120,10 @@ struct JniBridge::Impl {
     // the collector frees and the allocator reuses is the same memory, so the
     // existing mirror is refreshed and reused instead of leaking a new one.
     std::uint32_t DirectBufferAddress(JNIEnv* env, jobject buffer) {
+        if (buffer != nullptr && direct_buffer_cache.buffer == buffer &&
+            direct_buffer_cache.guest != 0) {
+            return direct_buffer_cache.guest;
+        }
         auto* host = static_cast<std::byte*>(env->GetDirectBufferAddress(buffer));
         if (host == nullptr) {
             return 0;
@@ -2106,7 +2131,9 @@ struct JniBridge::Impl {
         const auto bytes = reinterpret_cast<std::uintptr_t>(host);
         const auto base = reinterpret_cast<std::uintptr_t>(arena.Base());
         if (bytes >= base && bytes < base + arena.Size()) {
-            return static_cast<std::uint32_t>(bytes - base);
+            const std::uint32_t guest = static_cast<std::uint32_t>(bytes - base);
+            CacheDirectBuffer(buffer, host, guest);
+            return guest;
         }
         // The buffers of a burst are the same object again and again -- a
         // save-data load asks per blob -- and measuring one costs a capacity
@@ -2178,6 +2205,7 @@ struct JniBridge::Impl {
                 }
             }
             mirror_owned = true;
+            CacheDirectBuffer(buffer, host, mirror.guest);
             return mirror.guest;
         }
         auto reuse = [&](DirectMirror* spent, jobject held) -> std::uint32_t {
@@ -2206,6 +2234,7 @@ struct JniBridge::Impl {
                             static_cast<std::size_t>(spent->block) - moved);
             }
             ++mirror_pending;
+            CacheDirectBuffer(buffer, host, spent->guest);
             return spent->guest;
         };
         // Hold the buffer before taking a block so a failed reference does not consume it.
@@ -2245,6 +2274,7 @@ struct JniBridge::Impl {
         mirror_count.store(mirrors.size(), std::memory_order_release);
         mirror_owned = true;
         ++mirror_pending;
+        CacheDirectBuffer(buffer, host, guest);
         return guest;
     }
 
@@ -2347,6 +2377,7 @@ struct JniBridge::Impl {
     // since the last boundary is left alone, because Java may have refilled it
     // in the meantime.
     void FlushDirectBuffers() {
+        InvalidateDirectBufferCache();
         if (mirror_pending == 0) {
             return;
         }
@@ -2376,6 +2407,7 @@ struct JniBridge::Impl {
     // newest bytes are Java's is copied: a mirror the guest was handed since the
     // last flush keeps what the guest wrote until it has been delivered.
     void RefreshDirectBuffers() {
+        InvalidateDirectBufferCache();
         if (mirror_count.load(std::memory_order_acquire) == 0 || !mirror_owned) {
             return;
         }
@@ -4445,6 +4477,7 @@ struct JniBridge::Impl {
                     const char* result_descriptor = nullptr) {
         InvokeCallRaw(call, result, is_static, nonvirtual, object, type, method, args,
                       result_descriptor);
+        InvalidateDirectBufferCache();
         if ((result == 'F' || result == 'I') && !is_static && object != nullptr &&
             HostEnv()->ExceptionCheck()) {
             std::uint32_t answer = 0;
@@ -5204,8 +5237,16 @@ struct JniBridge::Impl {
         }
         if (index < jni_calls.size() && jni_calls[index]) {
             // The guest is about to hand control to Java: what it wrote into a
-            // mirrored direct buffer has to be there before Java reads it.
-            FlushDirectBuffers();
+            // mirrored direct buffer has to be there before Java reads it. The
+            // two buffer metadata reads touch no bytes, so a long run of them
+            // keeps its mirror and its fast-path cache instead of writing the
+            // whole buffer back between every call.
+            const bool direct_buffer_metadata =
+                index == JNI_IDX(GetDirectBufferAddress) ||
+                index == JNI_IDX(GetDirectBufferCapacity);
+            if (!direct_buffer_metadata) {
+                FlushDirectBuffers();
+            }
             // Name the entry for the watchdog the same way an HLE import is
             // named: without it a thread blocked on the Java side of the bridge
             // shows up as "hle=-" and the dump cannot say which platform call
